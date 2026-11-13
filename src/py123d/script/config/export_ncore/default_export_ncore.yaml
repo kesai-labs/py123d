@@ -1,0 +1,34 @@
+hydra:
+  output_subdir: null
+  run:
+    dir: .
+  searchpath:
+    - pkg://py123d.script.config
+    - pkg://py123d.script.config.common
+  job:
+    chdir: False
+
+defaults:
+  - default_common
+  - _self_
+
+logger_level: info  # "debug", "info", "warning", "error"
+
+log_dir: ???     # the 123D log: <logs root>/<split>/<log>
+output_dir: ???  # the sequence is written to <output_dir>/<sequence id>/
+
+config:
+  _target_: py123d.exporter.ncore.ncore_exporter.NCoreExportConfig
+  _convert_: 'all'
+  start_s: 0.0              # start of the window, seconds after the first ego state of the log
+  duration_s: null          # length of the window; null: to the end of the log
+  cameras: null             # camera ids ([ftcam_f0, ...]); null: all cameras of the log (F-theta only)
+  lidars: null              # lidar ids ([lidar_top, ...]); null: all lidars of the log
+  image_scale: 0.5          # images and intrinsics are scaled by this (0.5: 3840x2160 -> 1920x1080)
+  jpeg_quality: 93
+  max_range_m: 250.0        # lidar returns beyond this are dropped
+  rolling_shutter_us: 30559 # readout duration of the cameras (KE:SAI IMX728: 30559; global shutter: 0)
+  sequence_id: null         # null: <dataset>_<log name>_s<start>_d<duration>
+  cuboid_instance: autolabel       # cuboids component of the log's boxes (NuRec: dataset.cuboids_component_group)
+  cuboid_source_version: py123d
+  color_mapping: null       # optional .npz with a fixed colour mapping per camera, baked into the images
