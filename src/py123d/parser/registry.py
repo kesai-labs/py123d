@@ -574,3 +574,60 @@ class ShiftsBoxDetectionLabel(BoxDetectionLabel):
             ShiftsBoxDetectionLabel.PEDESTRIAN: DefaultBoxDetectionLabel.PERSON,
         }
         return mapping[self]
+
+
+@register_box_detection_label
+class KesaiBoxDetectionLabel(BoxDetectionLabel):
+    """
+    Semantic labels of the auto-labeled bounding boxes of KE:SAI recordings.
+
+    The fine-grained classes of the auto-labeling pipeline (``kesai-labs/autolabeler``), at least as detailed as the
+    nuScenes detection classes. A two-wheeler is one box for rider and vehicle, as in nuPlan and PhysicalAI-AV.
+    """
+
+    CAR = 0
+    VAN = 1
+    TRUCK = 2
+    BUS = 3
+    TRAILER = 4
+    CONSTRUCTION_VEHICLE = 5
+    EMERGENCY_VEHICLE = 6
+    PEDESTRIAN = 7
+    TRAFFIC_OFFICER = 8
+    BICYCLE = 9
+    MOTORCYCLE = 10
+    SCOOTER = 11
+    TRAFFIC_SIGN = 12
+    BARRIER = 13
+    TRAFFIC_CONE = 14
+    GENERIC_OBJECT = 15
+    TRAFFIC_LIGHT = 16
+    TRAIN = 17
+    ANIMAL = 18
+    OTHER = 19
+
+    def to_default(self) -> DefaultBoxDetectionLabel:
+        """Inherited, see superclass."""
+        mapping = {
+            KesaiBoxDetectionLabel.CAR: DefaultBoxDetectionLabel.VEHICLE,
+            KesaiBoxDetectionLabel.VAN: DefaultBoxDetectionLabel.VEHICLE,
+            KesaiBoxDetectionLabel.TRUCK: DefaultBoxDetectionLabel.VEHICLE,
+            KesaiBoxDetectionLabel.BUS: DefaultBoxDetectionLabel.VEHICLE,
+            KesaiBoxDetectionLabel.TRAILER: DefaultBoxDetectionLabel.VEHICLE,
+            KesaiBoxDetectionLabel.CONSTRUCTION_VEHICLE: DefaultBoxDetectionLabel.VEHICLE,
+            KesaiBoxDetectionLabel.EMERGENCY_VEHICLE: DefaultBoxDetectionLabel.VEHICLE,
+            KesaiBoxDetectionLabel.PEDESTRIAN: DefaultBoxDetectionLabel.PERSON,
+            KesaiBoxDetectionLabel.TRAFFIC_OFFICER: DefaultBoxDetectionLabel.PERSON,
+            KesaiBoxDetectionLabel.BICYCLE: DefaultBoxDetectionLabel.TWO_WHEELER,
+            KesaiBoxDetectionLabel.MOTORCYCLE: DefaultBoxDetectionLabel.TWO_WHEELER,
+            KesaiBoxDetectionLabel.SCOOTER: DefaultBoxDetectionLabel.TWO_WHEELER,
+            KesaiBoxDetectionLabel.TRAFFIC_SIGN: DefaultBoxDetectionLabel.TRAFFIC_SIGN,
+            KesaiBoxDetectionLabel.BARRIER: DefaultBoxDetectionLabel.BARRIER,
+            KesaiBoxDetectionLabel.TRAFFIC_CONE: DefaultBoxDetectionLabel.TRAFFIC_CONE,
+            KesaiBoxDetectionLabel.GENERIC_OBJECT: DefaultBoxDetectionLabel.GENERIC_OBJECT,
+            KesaiBoxDetectionLabel.TRAFFIC_LIGHT: DefaultBoxDetectionLabel.TRAFFIC_LIGHT,
+            KesaiBoxDetectionLabel.TRAIN: DefaultBoxDetectionLabel.TRAIN,
+            KesaiBoxDetectionLabel.ANIMAL: DefaultBoxDetectionLabel.ANIMAL,
+            KesaiBoxDetectionLabel.OTHER: DefaultBoxDetectionLabel.OTHER,
+        }
+        return mapping[self]
