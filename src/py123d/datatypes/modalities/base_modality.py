@@ -45,6 +45,11 @@ class ModalityType(SerialIntEnum):
     """Ego's arc-length position on the log's route polyline (``route.arrow``), derived
     by the log writer from ego odometry or a provided route — no parser emits it."""
 
+    BOX_DETECTIONS_EVIDENCE = 15
+    """Per box of a :attr:`BOX_DETECTIONS_SE3` frame: the evidence that supports it (named flag bits such as a LiDAR
+    or camera detection), its LiDAR points, and per camera whether and how much of it the camera sees.
+    See :mod:`py123d.datatypes.detections.box_detections_evidence`."""
+
 
 class BaseModalityMetadata(BaseMetadata):
     """Base class for modality metadata."""

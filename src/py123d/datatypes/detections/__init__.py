@@ -12,6 +12,11 @@ from py123d.datatypes.detections.box_detections import (
     BoxDetectionsSE2,
     BoxDetectionsSE3,
 )
+from py123d.datatypes.detections.box_detections_evidence import (
+    BoxDetectionEvidence,
+    BoxDetectionsEvidence,
+    BoxDetectionsEvidenceMetadata,
+)
 from py123d.datatypes.detections.box_detections_metadata import BoxDetectionsSE3Metadata
 from py123d.datatypes.detections.traffic_light_detections import (
     TrafficLightDetection,
@@ -34,6 +39,10 @@ __all__ = [
     "BoxDetectionsSE2",
     "BoxDetectionsSE3",
     "BoxDetectionsSE3Metadata",
+    # Box detections evidence
+    "BoxDetectionEvidence",
+    "BoxDetectionsEvidence",
+    "BoxDetectionsEvidenceMetadata",
     # Traffic light detections
     "TrafficLightDetection",
     "TrafficLightDetections",

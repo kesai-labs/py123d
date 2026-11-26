@@ -12,6 +12,8 @@ from py123d.datatypes import (
     BaseCameraMetadata,
     BaseModality,
     BaseModalityMetadata,
+    BoxDetectionsEvidence,
+    BoxDetectionsEvidenceMetadata,
     BoxDetectionsSE3,
     BoxDetectionsSE3Metadata,
     Camera,
@@ -390,6 +392,52 @@ class SceneAPI(abc.ABC):
             timestamp, modality_type=ModalityType.BOX_DETECTIONS_SE3, criteria=criteria
         )
         return checked_optional_cast(box_detections_se3, BoxDetectionsSE3)
+
+    # 2.2b Box Detections Evidence
+    # ------------------------------------------------------------------------------------------------------------------
+
+    def get_box_detections_evidence_metadata(self) -> Optional[BoxDetectionsEvidenceMetadata]:
+        """Returns the :class:`~py123d.datatypes.BoxDetectionsEvidenceMetadata` of the scene, if available.
+
+        :return: The box evidence metadata (flag names, cameras), or None if not available.
+        """
+        metadata = self.get_modality_metadata(ModalityType.BOX_DETECTIONS_EVIDENCE)
+        return checked_optional_cast(metadata, BoxDetectionsEvidenceMetadata)
+
+    def get_all_box_detections_evidence_timestamps(self, include_history: bool = False) -> List[Timestamp]:
+        """Returns all box evidence timestamps within the current scene.
+
+        :param include_history: If True, include history iterations before the scene start.
+        :return: All box evidence timestamps in the scene, ordered by time.
+        """
+        return self.get_all_modality_timestamps(
+            modality_type=ModalityType.BOX_DETECTIONS_EVIDENCE, include_history=include_history
+        )
+
+    def get_box_detections_evidence_at_iteration(self, iteration: int) -> Optional[BoxDetectionsEvidence]:
+        """Returns the :class:`~py123d.datatypes.BoxDetectionsEvidence` at a given iteration, if available.
+
+        :param iteration: The iteration to get the box evidence for.
+        :return: The box evidence at the given iteration, or None if not available.
+        """
+        evidence = self.get_modality_at_iteration(iteration, modality_type=ModalityType.BOX_DETECTIONS_EVIDENCE)
+        return checked_optional_cast(evidence, BoxDetectionsEvidence)
+
+    def get_box_detections_evidence_at_timestamp(
+        self,
+        timestamp: Union[Timestamp, int],
+        criteria: Literal["exact", "nearest", "forward", "backward"] = "exact",
+    ) -> Optional[BoxDetectionsEvidence]:
+        """Returns the :class:`~py123d.datatypes.BoxDetectionsEvidence` at a given timestamp, if available.
+
+        :param timestamp: The timestamp to get the box evidence for, as a Timestamp object or integer microseconds.
+        :param criteria: Criteria for matching the timestamp, as in :meth:`get_box_detections_se3_at_timestamp`.
+        :return: The box evidence at the given timestamp, or None if not available.
+        """
+        evidence = self.get_modality_at_timestamp(
+            timestamp, modality_type=ModalityType.BOX_DETECTIONS_EVIDENCE, criteria=criteria
+        )
+        return checked_optional_cast(evidence, BoxDetectionsEvidence)
 
     # 2.3 Traffic Light Detections
     # ------------------------------------------------------------------------------------------------------------------
