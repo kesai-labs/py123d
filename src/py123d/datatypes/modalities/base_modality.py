@@ -48,6 +48,10 @@ class ModalityType(SerialIntEnum):
     BOX_DETECTIONS_2D = 15
     """2D boxes in the pixels of one camera's stored images, one row per image of a sibling :attr:`CAMERA` stream
     (``box_detections_2d.<camera_id>``), e.g. 2D detections or the regions an anonymization step obscured."""
+    BOX_DETECTIONS_EVIDENCE = 16
+    """Per box of a :attr:`BOX_DETECTIONS_SE3` frame: the evidence that supports it (named flag bits such as a LiDAR
+    or camera detection), its LiDAR points, and per camera whether and how much of it the camera sees.
+    See :mod:`py123d.datatypes.detections.box_detections_evidence`."""
 
 
 class BaseModalityMetadata(BaseMetadata):
