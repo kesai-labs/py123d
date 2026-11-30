@@ -1,12 +1,13 @@
-"""A synthetic ZOD sequence written with the Arrow log writer (kedec lidar, JPEG camera, PNG label map) and read back
-through the scene API, in sync and async mode."""
+"""A synthetic ZOD sequence written with the Arrow log writer (kedec lidar, JPEG camera, PNG label map, 2D boxes,
+zod_scene) and read back through the scene API, in sync and async mode."""
 
 from pathlib import Path
 
 import pytest
 
-from py123d.datatypes import CameraID, KannalaBrandtCameraMetadata, LidarID
+from py123d.datatypes import CameraID, KannalaBrandtCameraMetadata, LidarID, ModalityType
 from py123d.parser.camera_segmentation_registry import ZodCameraSegmentationLabel
+from py123d.parser.registry import ZodBoxDetectionLabel
 
 from .zod_fixtures import IMAGE_HEIGHT, IMAGE_WIDTH, convert_with_log_writer, write_sequence, zod_object
 
@@ -30,6 +31,11 @@ def test_a_sequence_roundtrips_through_the_log_writer(tmp_path: Path, async_conv
     label_map = scene.get_camera_semantic_at_iteration(4, CameraID.KBCAM_F0)
     assert label_map.metadata.segmentation_label_class is ZodCameraSegmentationLabel
     assert label_map.image[35, 20] == int(ZodCameraSegmentationLabel.EGO_ROAD)
-    assert scene.get_custom_modality_at_iteration(4, "zod_annotations")["objects_2d"][0]["uuid"] == "uuid-1"
+    boxes_2d = scene.get_modality_at_iteration(4, ModalityType.BOX_DETECTIONS_2D, CameraID.KBCAM_F0)
+    assert [(box.track_token, box.label) for box in boxes_2d] == [("uuid-1", ZodBoxDetectionLabel.VEHICLE_CAR)]
+    assert boxes_2d.timestamp == scene.get_camera_at_iteration(4, CameraID.KBCAM_F0).timestamp
+    zod_scene = scene.get_custom_modality_at_iteration(4, "zod_scene")
+    assert zod_scene.metadata.metadata["scene_tags"]["country_code"] == "SE"
+    assert zod_scene.data["ego_road"][0]["properties"]["class"] == "EgoRoad_Road"
     ego_state = scene.get_ego_state_se3_at_iteration(4)
     assert ego_state.dynamic_state_se3.velocity_3d.x == pytest.approx(10.0)  # inferred by the writer

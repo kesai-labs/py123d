@@ -152,9 +152,10 @@ def write_sequence(
     annotations: Optional[Dict[str, object]] = None,
     with_vehicle_data: bool = False,
 ) -> Dict:
-    """Writes a sequence of 9 scans (keyframe scan 4) with images at 10.1 Hz and, with ``with_vehicle_data`` (needs
-    h5py), ``oxts.hdf5`` and ``vehicle_data.hdf5``; returns its info."""
-    image_times_us = [T0_US + 5_000 + k * CAMERA_PERIOD_US for k in range(10)]
+    """Writes a sequence of 9 scans (keyframe scan 4) with 10 images at 10.1 Hz, one at the keyframe time, and, with
+    ``with_vehicle_data`` (needs h5py), ``oxts.hdf5`` and ``vehicle_data.hdf5``; returns its info."""
+    keyframe_time_us = T0_US + 4 * SCAN_PERIOD_US + KEYFRAME_OFFSET_US  # the time of an image, as in ZOD
+    image_times_us = [keyframe_time_us + (k - 4) * CAMERA_PERIOD_US for k in range(10)]
     info = write_entry(root, f"sequences/{sequence_id}", sequence_id, range(9), 4, image_times_us, objects, annotations)
     if with_vehicle_data:
         _write_oxts(root / info["oxts_path"])

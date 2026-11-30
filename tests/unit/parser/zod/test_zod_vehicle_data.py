@@ -27,11 +27,11 @@ def test_the_samples_within_the_log_are_converted_once_in_time_order(tmp_path: P
         by_key.setdefault(modality.metadata.modality_key, []).append(modality.timestamp.time_us)
     for key, times in by_key.items():
         assert times == sorted(times), key
-    # The samples within the ego poses (T0 to the last image at T0 + 0.896 s) and 0.1 s around them: 100 Hz OxTS,
+    # The samples within the ego poses (T0 to the last image at T0 + 0.968 s) and 0.1 s around them: 100 Hz OxTS,
     # 50 Hz signals, the one satellite fix in the span (once, its time stamp is repeated in the file).
-    assert len(by_key["imu.oxts"]) == len(by_key["gnss.oxts"]) == 110
-    assert by_key["imu.oxts"][0] == T0_US - 100_000 and by_key["imu.oxts"][-1] == T0_US + 990_000
-    assert len(by_key["custom.zod_vehicle_controls"]) == len(by_key["custom.zod_vehicle_state"]) == 55
+    assert len(by_key["imu.oxts"]) == len(by_key["gnss.oxts"]) == 117
+    assert by_key["imu.oxts"][0] == T0_US - 100_000 and by_key["imu.oxts"][-1] == T0_US + 1_060_000
+    assert len(by_key["custom.zod_vehicle_controls"]) == len(by_key["custom.zod_vehicle_state"]) == 59
     assert by_key["gnss.satellite"] == [T0_US]
 
 
@@ -77,7 +77,7 @@ def test_oxts_and_vehicle_data_roundtrip_through_the_log_writer(tmp_path: Path, 
         tmp_path, write_sequence(tmp_path / "zod", "000005", with_vehicle_data=True), async_conversion
     )
     # All samples are stored in async mode (the scene's timestamp queries cover its iteration window only).
-    assert scene._modality_table("imu.oxts").num_rows == (110 if async_conversion else 9)
+    assert scene._modality_table("imu.oxts").num_rows == (117 if async_conversion else 9)
     imu_times = scene.get_all_modality_timestamps(ModalityType.IMU, "oxts")
     imu = scene.get_modality_at_timestamp(imu_times[0], ModalityType.IMU, "oxts")
     assert imu.linear_acceleration.z == pytest.approx(-9.81)

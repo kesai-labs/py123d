@@ -66,6 +66,13 @@ Available Modalities
      - ✓
      - At the keyframe of Frames and Sequences, with the :class:`~py123d.parser.registry.ZodBoxDetectionLabel` and the
        annotation uuid as track token, see :class:`~py123d.datatypes.BoxDetectionsSE3`.
+   * - 2D Bounding Boxes
+     - ✓
+     - At the keyframe image of Frames and Sequences (``box_detections_2d.kbcam_f0``), see
+       :class:`~py123d.datatypes.BoxDetections2D`: every object of ``object_detection.json`` (also those without a
+       3D box) with the labels of the 3D boxes, and every traffic sign of ``traffic_signs.json`` with a
+       ``TRAFFIC_SIGN_*`` label (156 classes); the origin names the annotation project, the track token is the
+       annotation uuid (a sign shares it with its object).
    * - Traffic Lights
      - X
      - n/a
@@ -99,8 +106,11 @@ Available Modalities
    * - Custom
      - ✓
      -
-      - ``zod_annotations`` at the keyframe: the 2D boxes of all objects, the traffic signs (2D boxes, 156 classes,
-        properties), the ego road and lane-marking polygons and polylines, the road condition and ``metadata.json``.
+      - ``zod_scene`` at the keyframe. Metadata ``scene_tags``: ``metadata.json`` (e.g. ``country_code``,
+        ``scraped_weather``, ``road_type``, ``time_of_day``, ``collection_car``) and ``road_condition.json``
+        (``wetness``, ``snow_coverage``). Data: ``ego_road`` (ego-road polygons, road-edge and barrier polylines) and
+        ``lane_markings`` (polygons with ``InstanceID``), the GeoJSON features as given, in pixels of the keyframe
+        image; None where not annotated.
       - ``zod_vehicle_controls`` and ``zod_vehicle_state`` (Sequences and Drives): the signals of
         ``vehicle_data.hdf5`` (pedals, steering wheel, turn indicator; roll and pitch rate, velocities,
         accelerations, body height and pitch).

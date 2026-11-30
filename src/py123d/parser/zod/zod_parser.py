@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Iterator, List, Optional, Tuple, Union
+from typing import Any, Dict, Iterator, List, Optional, Tuple, Union
 
 import numpy as np
 
@@ -14,8 +14,6 @@ from py123d.datatypes import (
     BoxDetectionSE3,
     BoxDetectionsSE3,
     Camera,
-    CustomModality,
-    CustomModalityMetadata,
     EgoStateSE3,
     KannalaBrandtCameraMetadata,
     LogMetadata,
@@ -34,9 +32,8 @@ from py123d.parser.base_dataset_parser import (
 )
 from py123d.parser.camera_segmentation_registry import ZodCameraSegmentationLabel
 from py123d.parser.physical_ai_av.utils.physical_ai_av_helper import find_closest_index
-from py123d.parser.zod.utils.zod_annotations import rasterize_zod_image_annotations, zod_annotation_record
+from py123d.parser.zod.utils.zod_annotations import rasterize_zod_image_annotations, zod_box_detections_2d, zod_scene
 from py123d.parser.zod.utils.zod_constants import (
-    ZOD_ANNOTATIONS_MODALITY_ID,
     ZOD_BOX_DETECTIONS_SE3_METADATA,
     ZOD_CAMERA_DIR,
     ZOD_DATASET_NAME,
@@ -92,8 +89,8 @@ class ZodParser(BaseDatasetParser):
     Each frame, sequence or drive becomes one log, with one row per lidar scan: the scan as a merged sweep of the
     VLS-128 and the two VLP-16, motion compensated into the reference frame at one time, and the ego state at that
     time. The front camera, and where present the OxTS GNSS/IMU (``oxts.hdf5``) and the vehicle signals
-    (``vehicle_data.hdf5``, read with h5py: ``pip install py123d[zod]``), are streams at their own times. The 3D boxes
-    of the keyframe are attached to the keyframe scan.
+    (``vehicle_data.hdf5``, read with h5py: ``pip install py123d[zod]``), are streams at their own times. The
+    annotations of the keyframe (3D and 2D boxes, the label map and ``zod_scene``) are attached to the keyframe scan.
     """
 
     def __init__(
@@ -273,14 +270,18 @@ def _keyframe_modalities(
     ego_motion: ZodEgoMotion,
     camera_metadata: KannalaBrandtCameraMetadata,
 ) -> List[BaseModality]:
-    """The annotations of the keyframe, as far as annotated: the 3D boxes, the ego road and lane markings as a label
-    map of the front camera, and the record of the other annotations (custom modality ``zod_annotations``)."""
+    """The annotations of the keyframe (the time of its image), as far as annotated: the 3D boxes, the 2D boxes of the
+    objects and traffic signs, the ego road and lane markings as a label map of the front camera, and the scene tags
+    with the raw polygons and polylines (custom modality ``zod_scene``)."""
 
-    def read_annotation(project: str) -> Optional[list]:
-        path = entry.annotation_paths.get(project)
+    def read_optional(path: Optional[str]) -> Optional[Any]:
         return read_json(root / path) if path is not None and (root / path).exists() else None
 
+    def read_annotation(project: str) -> Optional[Any]:
+        return read_optional(entry.annotation_paths.get(project))
+
     keyframe_us = entry.keyframe_time_us
+    ego_road, lane_markings = read_annotation("ego_road"), read_annotation("lane_markings")
     ego_to_global = ego_motion.pose_at(keyframe_us)
     modalities: List[BaseModality] = []
     objects = read_annotation("object_detection")
@@ -299,9 +300,10 @@ def _keyframe_modalities(
                 metadata=ZOD_BOX_DETECTIONS_SE3_METADATA,
             )
         )
-    label_map = rasterize_zod_image_annotations(
-        read_annotation("ego_road"), read_annotation("lane_markings"), camera_metadata.width, camera_metadata.height
-    )
+    box_detections_2d = zod_box_detections_2d(objects, read_annotation("traffic_signs"), Timestamp.from_us(keyframe_us))
+    if box_detections_2d is not None:
+        modalities.append(box_detections_2d)
+    label_map = rasterize_zod_image_annotations(ego_road, lane_markings, camera_metadata.width, camera_metadata.height)
     if label_map is not None:  # also without images: the full Frames download has the annotations only
         camera_to_ego = camera_metadata.camera_to_imu_se3.transformation_matrix
         modalities.append(
@@ -314,15 +316,15 @@ def _keyframe_modalities(
                 timestamp=Timestamp.from_us(keyframe_us),
             )
         )
-    record = zod_annotation_record(root, entry.annotation_paths, entry.metadata_path)
-    if any(value is not None for value in record.values()):
-        modalities.append(
-            CustomModality(
-                data=record,
-                metadata=CustomModalityMetadata(modality_id=ZOD_ANNOTATIONS_MODALITY_ID),
-                timestamp=Timestamp.from_us(keyframe_us),
-            )
-        )
+    scene = zod_scene(
+        read_optional(entry.metadata_path),
+        read_annotation("road_condition"),
+        ego_road,
+        lane_markings,
+        Timestamp.from_us(keyframe_us),
+    )
+    if scene is not None:
+        modalities.append(scene)
     return modalities
 
 

@@ -1,17 +1,33 @@
-"""The image-space annotation projects of ZOD: a semantic label map of the ego road and the lane markings, and a
-record of the annotations that 123D has no modality for (2D boxes, traffic signs, road condition, polylines)."""
+"""The image annotations of a ZOD keyframe: the 2D boxes of the objects and traffic signs, a semantic label map of the
+ego road and the lane markings, and the scene tags with the raw polygons and polylines (custom modality ``zod_scene``).
+"""
 
 from __future__ import annotations
 
-from pathlib import Path
+import json
+import re
 from typing import Any, Dict, List, Optional
 
 import cv2
 import numpy as np
 import numpy.typing as npt
 
+from py123d.datatypes import (
+    BoxDetection2D,
+    BoxDetections2D,
+    BoxDetections2DMetadata,
+    CustomModality,
+    CustomModalityMetadata,
+    Timestamp,
+)
 from py123d.parser.camera_segmentation_registry import ZodCameraSegmentationLabel
-from py123d.parser.zod.utils.zod_utils import read_json
+from py123d.parser.registry import ZodBoxDetectionLabel
+from py123d.parser.zod.utils.zod_constants import (
+    ZOD_BOX_DETECTION_LABELS,
+    ZOD_BOX_DETECTIONS_2D_ORIGINS,
+    ZOD_CAMERA_ID,
+    ZOD_SCENE_MODALITY_ID,
+)
 
 # Polygon classes of ego_road.json and lane_markings.json -> label. Lane-marking objects without a class are road
 # paintings (they carry the Contains* properties, devkit zod/anno/lane.py RoadPaintingAnnotation).
@@ -57,7 +73,7 @@ def rasterize_zod_image_annotations(
 
     Each polygon is filled with the even-odd rule over its rings (holes stay open). The ego road is drawn first, then
     the lane markings, shaded areas and road paintings on top. The road edges and barriers of ``ego_road.json`` are
-    polylines and are not drawn (they are kept in the annotation record).
+    polylines and are not drawn (they are kept in the ``zod_scene`` custom modality).
 
     :return: The label map, or None if neither annotation exists.
     """
@@ -86,66 +102,80 @@ def rasterize_zod_image_annotations(
 
 
 def _box_2d(geometry: Dict[str, Any]) -> Optional[List[float]]:
-    """[xmin, ymin, xmax, ymax] of a MultiPoint geometry (devkit Box2D.from_points)."""
+    """[x1, y1, x2, y2] of the points of a geometry, in pixels (devkit ``Box2D.from_points``)."""
     points = np.asarray(geometry.get("coordinates", []), dtype=np.float64).reshape(-1, 2)
-    if len(points) == 0:
+    if len(points) == 0 or not np.all(np.isfinite(points)):
         return None
     return [float(points[:, 0].min()), float(points[:, 1].min()), float(points[:, 0].max()), float(points[:, 1].max())]
 
 
-def _read_optional(root: Path, relative_path: Optional[str]) -> Optional[Any]:
-    if relative_path is None or not (root / relative_path).exists():
-        return None
-    return read_json(root / relative_path)
+def zod_traffic_sign_label(sign_class: str) -> ZodBoxDetectionLabel:
+    """The label of a traffic sign class of ``traffic_signs.json``, e.g. ``Prohibitory_MaximumSpeedLimit30Begin`` ->
+    ``TRAFFIC_SIGN_PROHIBITORY_MAXIMUM_SPEED_LIMIT_30_BEGIN``; a class not in the list is ``TRAFFIC_SIGN_NOT_LISTED``."""
+    words = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[a-zA-Z])(?=[0-9])", "_", sign_class)
+    name = "TRAFFIC_SIGN_" + re.sub(r"_+", "_", words).upper()
+    return ZodBoxDetectionLabel.__members__.get(name, ZodBoxDetectionLabel.TRAFFIC_SIGN_NOT_LISTED)
 
 
-def zod_annotation_record(
-    root: Path,
-    annotation_paths: Dict[str, str],
-    metadata_path: Optional[str],
-) -> Dict[str, Any]:
-    """The annotations of a keyframe that 123D has no modality for, as plain Python data.
-
-    - ``objects_2d``: the 2D box (pixels of the keyframe image, [xmin, ymin, xmax, ymax]) of every object of
-      ``object_detection.json`` with its uuid, class, type, ``unclear``, ``occlusion_ratio`` and whether it has a 3D box.
-    - ``traffic_signs``: the 2D boxes of ``traffic_signs.json`` with the traffic-sign class (156 classes) and properties.
-    - ``ego_road`` and ``lane_markings``: the polygons and polylines (pixels) with their properties.
-    - ``road_condition``: ``{"wetness": bool, "snow_coverage": bool}``.
-    - ``metadata``: ``metadata.json`` (country, weather, road type, time of day, collection car, ...).
-
-    Absent annotation files give None.
+def zod_box_detections_2d(
+    objects: Optional[List[Dict[str, Any]]],
+    traffic_signs: Optional[List[Dict[str, Any]]],
+    timestamp: Timestamp,
+) -> Optional[BoxDetections2D]:
+    """The 2D boxes of the keyframe image: every object of ``object_detection.json`` (also those without a 3D box)
+    and every sign of ``traffic_signs.json``, with the annotation uuid as track token (a sign shares it with its
+    object) and the annotation project as origin. None if neither project exists.
     """
-    record: Dict[str, Any] = {}
-    objects = _read_optional(root, annotation_paths.get("object_detection"))
-    record["objects_2d"] = (
-        [
-            {
-                "uuid": zod_object["properties"].get("annotation_uuid"),
-                "class": zod_object["properties"].get("class"),
-                "type": zod_object["properties"].get("type"),
-                "unclear": bool(zod_object["properties"].get("unclear", False)),
-                "occlusion_ratio": zod_object["properties"].get("occlusion_ratio"),
-                "has_3d": "location_3d" in zod_object["properties"],
-                "box_2d": _box_2d(zod_object["geometry"]),
-            }
-            for zod_object in objects
-        ]
-        if objects is not None
-        else None
+    if objects is None and traffic_signs is None:
+        return None
+    box_detections = []
+    for origin, project_annotations in enumerate((objects or [], traffic_signs or [])):
+        for annotation in project_annotations:
+            box = _box_2d(annotation["geometry"])
+            if box is None:
+                continue
+            properties = annotation["properties"]
+            if origin == 0:
+                label_key = (properties["class"], properties.get("type"))
+                label = ZOD_BOX_DETECTION_LABELS.get(label_key, ZodBoxDetectionLabel.INCONCLUSIVE)
+            else:
+                label = zod_traffic_sign_label(properties["class"])
+            box_detections.append(
+                BoxDetection2D(box=box, label=label, origin=origin, track_token=properties.get("annotation_uuid"))
+            )
+    return BoxDetections2D(
+        box_detections=box_detections,
+        timestamp=timestamp,
+        metadata=BoxDetections2DMetadata(
+            camera_id=ZOD_CAMERA_ID,
+            box_detection_label_class=ZodBoxDetectionLabel,
+            origin_names=ZOD_BOX_DETECTIONS_2D_ORIGINS,
+        ),
     )
-    signs = _read_optional(root, annotation_paths.get("traffic_signs"))
-    record["traffic_signs"] = (
-        [{"box_2d": _box_2d(sign["geometry"]), "properties": sign["properties"]} for sign in signs]
-        if signs is not None
-        else None
+
+
+def zod_scene(
+    metadata: Optional[Any],
+    road_condition: Optional[Dict[str, Any]],
+    ego_road: Optional[List[Dict[str, Any]]],
+    lane_markings: Optional[List[Dict[str, Any]]],
+    timestamp: Timestamp,
+) -> Optional[CustomModality]:
+    """The custom modality ``zod_scene`` at the keyframe, or None if there is nothing to hold.
+
+    Its metadata holds the ``scene_tags``: ``metadata.json`` (e.g. ``country_code``, ``scraped_weather``,
+    ``road_type``, ``time_of_day``, ``collection_car``) and ``road_condition.json`` (``wetness``, ``snow_coverage``).
+    Its data holds the GeoJSON features of ``ego_road`` (ego-road polygons, road-edge and barrier polylines) and
+    ``lane_markings`` (polygons with ``InstanceID`` and the other properties) as given, in pixels of the keyframe image;
+    an absent annotation is None.
+    """
+    if isinstance(metadata, str):  # the metadata.json of the Drives holds the JSON as a string
+        metadata = json.loads(metadata)
+    scene_tags = {**(metadata or {}), **(road_condition or {})}
+    if not scene_tags and ego_road is None and lane_markings is None:
+        return None
+    return CustomModality(
+        data={"ego_road": ego_road, "lane_markings": lane_markings},
+        metadata=CustomModalityMetadata(modality_id=ZOD_SCENE_MODALITY_ID, metadata={"scene_tags": scene_tags}),
+        timestamp=timestamp,
     )
-    for project in ("ego_road", "lane_markings"):
-        objects = _read_optional(root, annotation_paths.get(project))
-        record[project] = (
-            [{"geometry": zod_object["geometry"], "properties": zod_object["properties"]} for zod_object in objects]
-            if objects is not None
-            else None
-        )
-    record["road_condition"] = _read_optional(root, annotation_paths.get("road_condition"))
-    record["metadata"] = _read_optional(root, metadata_path)
-    return record

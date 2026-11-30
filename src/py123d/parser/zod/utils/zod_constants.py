@@ -44,9 +44,12 @@ ZOD_CAMERA_DIR = "camera_front_blur"
 # half a camera period (10.1 Hz) and less than half a lidar period (about 9 Hz), so a sample is in at most one row.
 ZOD_SYNC_MAX_OFFSET_US = 50_000
 
-# Custom modalities: the annotations of the keyframe without a 123D modality, the vehicle signals (vehicle_data.hdf5 of
+# The 2D boxes of the keyframe image come from two annotation projects, their origins.
+ZOD_BOX_DETECTIONS_2D_ORIGINS = ("object_detection", "traffic_signs")
+
+# Custom modalities: the scene tags and raw polygons of the keyframe, the vehicle signals (vehicle_data.hdf5 of
 # Sequences and Drives).
-ZOD_ANNOTATIONS_MODALITY_ID = "zod_annotations"
+ZOD_SCENE_MODALITY_ID = "zod_scene"
 ZOD_VEHICLE_CONTROLS_MODALITY_ID = "zod_vehicle_controls"
 ZOD_VEHICLE_STATE_MODALITY_ID = "zod_vehicle_state"
 
