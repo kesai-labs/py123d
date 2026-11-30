@@ -1,0 +1,59 @@
+parser:
+  _target_: py123d.parser.zod.zod_parser.ZodParser
+  _convert_: 'all'
+
+  # One log per ZOD frame. The splits come from trainval-frames-<version>.json; blacklisted frames are skipped.
+  splits: ["zod_train", "zod_val"]
+  zod_data_root: ${dataset_paths.zod_data_root}
+  version: "full" # "full" or "mini"
+
+  # Optional list of frame ids (e.g. ["009158"]); null converts every frame of the splits.
+  log_names: null
+
+  # The sweeps are the lidar scans in the frame folder up to the keyframe scan (full: the keyframe and the scans 2, 4,
+  # 6 and 8 before it). When true, the scans after the keyframe are converted as well, where present (mini only).
+  include_scans_after_keyframe: false
+
+  # Drop the points that hit the ego vehicle, as the ZOD devkit does by default.
+  remove_ego_returns: true
+
+log_writer_config:
+  _target_: py123d.api.scene.arrow.utils.log_writer_config.LogWriterConfig
+  _convert_: 'all'
+
+  force_log_conversion: ${force_log_conversion}
+  force_map_conversion: ${force_map_conversion}
+  async_conversion: ${async_conversion}
+
+  camera_store_option: "path" # ZOD Frames is converted without cameras
+  # "path" keeps references to the raw scans (motion compensated when read, needs ZOD_DATA_ROOT);
+  # codec=kedec stores the compensated sweeps in the log.
+  lidar_store_option: "path" #  "path", "binary"
+  lidar_codec: null # None or "laz", "draco", "ipc_zstd", "ipc_lz4", "ipc", "kedec"
+
+  # The parser derives the ego dynamics from the ego poses of the whole frame (+-1.1 s around the keyframe), and the
+  # boxes exist at the keyframe only (no tracks across sweeps), so nothing is inferred by the writer.
+  infer_ego_dynamics: false
+  infer_box_dynamics: false
+
+log_writer:
+  _target_: py123d.api.scene.arrow.arrow_log_writer.ArrowLogWriter
+  _convert_: 'all'
+  log_writer_config: ${dataset.log_writer_config}
+  logs_root: ${dataset_paths.py123d_logs_root}
+  sensors_root: ${dataset_paths.py123d_sensors_root}
+  ipc_compression: null
+  ipc_compression_level: null
+
+  sync_config:
+    _target_: py123d.api.scene.arrow.arrow_log_writer.SyncConfig
+    _convert_: 'all'
+    reference_column: lidar.lidar_merged.timestamp_us
+    direction: "forward" # "forward" or "backward"
+
+map_writer:
+  _target_: py123d.api.map.arrow.arrow_map_writer.ArrowMapWriter
+  _convert_: 'all'
+  force_map_conversion: ${force_map_conversion}
+  maps_root: ${dataset_paths.py123d_maps_root}
+  logs_root: ${dataset_paths.py123d_logs_root}
