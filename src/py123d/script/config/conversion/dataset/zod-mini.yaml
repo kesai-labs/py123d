@@ -2,20 +2,34 @@ parser:
   _target_: py123d.parser.zod.zod_parser.ZodParser
   _convert_: 'all'
 
-  # One log per ZOD frame. The splits come from trainval-frames-<version>.json; blacklisted frames are skipped.
+  # ZOD Frames: one log per frame.
+  # Splits from trainval-frames-<version>.json; blacklisted entries are skipped.
   splits: ["zod_train", "zod_val"]
   zod_data_root: ${dataset_paths.zod_data_root}
   version: "mini" # "full" or "mini"
 
-  # Optional list of frame ids (e.g. ["009158"]); null converts every frame of the splits.
+  # Optional list of frame ids (e.g. ["009158"]); null converts all of the splits.
   log_names: null
 
   # The sweeps are the lidar scans in the frame folder up to the keyframe scan (full: the keyframe and the scans 2, 4,
   # 6 and 8 before it). When true, the scans after the keyframe are converted as well, where present (mini only).
   include_scans_after_keyframe: false
 
-  # Drop the points that hit the ego vehicle, as the ZOD devkit does by default.
+  # Drop the lidar points that hit the ego vehicle, as the ZOD devkit does by default.
   remove_ego_returns: true
+
+  # Front camera images: "blur" (default) or "dnat" (camera_front_<value>/), null for none. A missing folder (e.g.
+  # the full Frames download, which has no images) means no camera.
+  camera_anonymization: "blur"
+  # The ego road and lane markings of the keyframe as a semantic label map of the front camera (written in memory:
+  # needs a camera_store_option other than "path").
+  camera_annotation_maps: true
+  # The other annotations of the keyframe (2D boxes, traffic signs, road condition, polylines, metadata.json) as the
+  # custom modality "zod_annotations".
+  include_annotation_record: true
+  # Front radar (Sequences and Drives), OxTS GNSS/IMU and vehicle signals (needs h5py: pip install py123d[zod]).
+  include_radar: true
+  include_vehicle_data: true
 
 log_writer_config:
   _target_: py123d.api.scene.arrow.utils.log_writer_config.LogWriterConfig
@@ -25,14 +39,17 @@ log_writer_config:
   force_map_conversion: ${force_map_conversion}
   async_conversion: ${async_conversion}
 
-  camera_store_option: "path" # ZOD Frames is converted without cameras
+  # The original JPEGs are stored in the log (codec=kedec: AV1 video); the annotation maps as lossless PNG.
+  camera_store_option: "jpeg_binary" # "jpeg_binary", "png_binary", "av1" ("path" with camera_annotation_maps=false)
   # "path" keeps references to the raw scans (motion compensated when read, needs ZOD_DATA_ROOT);
   # codec=kedec stores the compensated sweeps in the log.
   lidar_store_option: "path" #  "path", "binary"
   lidar_codec: null # None or "laz", "draco", "ipc_zstd", "ipc_lz4", "ipc", "kedec"
+  radar_store_option: "path" # "path", "binary"
+  radar_codec: null
 
-  # The parser derives the ego dynamics from the ego poses of the whole frame (+-1.1 s around the keyframe), and the
-  # boxes exist at the keyframe only (no tracks across sweeps), so nothing is inferred by the writer.
+  # The parser derives the ego dynamics from the ego poses of the whole frame and the boxes exist at the keyframe only
+  # (no tracks across sweeps), so nothing is inferred by the writer.
   infer_ego_dynamics: false
   infer_box_dynamics: false
 

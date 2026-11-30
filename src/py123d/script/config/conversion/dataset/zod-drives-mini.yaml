@@ -1,0 +1,77 @@
+parser:
+  _target_: py123d.parser.zod.zod_parser.ZodParser
+  _convert_: 'all'
+
+  # ZOD Drives: one log per drive (a few minutes).
+  # Splits from trainval-drives-<version>.json; blacklisted entries are skipped.
+  splits: ["zod-drives_train", "zod-drives_val"]
+  zod_data_root: ${dataset_paths.zod_data_root}
+  version: "mini" # "full" or "mini"
+
+  # Optional list of drive ids (e.g. ["000000"]); null converts all of the splits.
+  log_names: null
+
+  # Every lidar scan of the drive is a sweep (include_scans_after_keyframe applies to Frames only).
+  include_scans_after_keyframe: false
+
+  # Drop the lidar points that hit the ego vehicle, as the ZOD devkit does by default.
+  remove_ego_returns: true
+
+  # Front camera images: "blur" (default) or "dnat" (camera_front_<value>/), null for none. A missing folder (e.g.
+  # the full Frames download, which has no images) means no camera.
+  camera_anonymization: "blur"
+  # The ego road and lane markings of the keyframe as a semantic label map of the front camera (written in memory:
+  # needs a camera_store_option other than "path").
+  camera_annotation_maps: true
+  # The other annotations of the keyframe (2D boxes, traffic signs, road condition, polylines, metadata.json) as the
+  # custom modality "zod_annotations".
+  include_annotation_record: true
+  # Front radar (Sequences and Drives), OxTS GNSS/IMU and vehicle signals (needs h5py: pip install py123d[zod]).
+  include_radar: true
+  include_vehicle_data: true
+
+log_writer_config:
+  _target_: py123d.api.scene.arrow.utils.log_writer_config.LogWriterConfig
+  _convert_: 'all'
+
+  force_log_conversion: ${force_log_conversion}
+  force_map_conversion: ${force_map_conversion}
+  async_conversion: ${async_conversion}
+  # Sync (default): one row per lidar sweep with the nearest image, radar scan and vehicle sample. async_conversion=true
+  # keeps every image (10 Hz), radar scan and OxTS/vehicle sample at its own rate.
+
+  # The original JPEGs are stored in the log (codec=kedec: AV1 video); the annotation maps as lossless PNG.
+  camera_store_option: "jpeg_binary" # "jpeg_binary", "png_binary", "av1" ("path" with camera_annotation_maps=false)
+  # "path" keeps references to the raw scans (motion compensated when read, needs ZOD_DATA_ROOT);
+  # codec=kedec stores the compensated sweeps in the log.
+  lidar_store_option: "path" #  "path", "binary"
+  lidar_codec: null # None or "laz", "draco", "ipc_zstd", "ipc_lz4", "ipc", "kedec"
+  radar_store_option: "path" # "path", "binary"
+  radar_codec: null
+
+  # The parser derives the ego dynamics from the ego poses of the whole drive and the boxes exist at the keyframe only
+  # (no tracks across sweeps), so nothing is inferred by the writer.
+  infer_ego_dynamics: false
+  infer_box_dynamics: false
+
+log_writer:
+  _target_: py123d.api.scene.arrow.arrow_log_writer.ArrowLogWriter
+  _convert_: 'all'
+  log_writer_config: ${dataset.log_writer_config}
+  logs_root: ${dataset_paths.py123d_logs_root}
+  sensors_root: ${dataset_paths.py123d_sensors_root}
+  ipc_compression: null
+  ipc_compression_level: null
+
+  sync_config:
+    _target_: py123d.api.scene.arrow.arrow_log_writer.SyncConfig
+    _convert_: 'all'
+    reference_column: lidar.lidar_merged.timestamp_us
+    direction: "forward" # "forward" or "backward"
+
+map_writer:
+  _target_: py123d.api.map.arrow.arrow_map_writer.ArrowMapWriter
+  _convert_: 'all'
+  force_map_conversion: ${force_map_conversion}
+  maps_root: ${dataset_paths.py123d_maps_root}
+  logs_root: ${dataset_paths.py123d_logs_root}

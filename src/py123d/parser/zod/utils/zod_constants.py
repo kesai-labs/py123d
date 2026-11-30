@@ -1,4 +1,4 @@
-"""Constants of the Zenseact Open Dataset (ZOD) Frames.
+"""Constants of the Zenseact Open Dataset (ZOD): Frames, Sequences and Drives.
 
 Conventions (ZOD devkit ``zod`` 0.8.0, paper arXiv:2305.02008):
 
@@ -19,23 +19,51 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 
 from py123d.datatypes.detections.box_detections_metadata import BoxDetectionsSE3Metadata
+from py123d.datatypes.sensors.base_camera import CameraID
 from py123d.datatypes.sensors.lidar import LidarID
+from py123d.datatypes.sensors.radar import RadarID
 from py123d.datatypes.vehicle_state.ego_state_metadata import EgoStateSE3Metadata
 from py123d.geometry import PoseSE3
 from py123d.parser.registry import ZodBoxDetectionLabel
 
 ZOD_DATASET_NAME = "zod"
 
-ZOD_SPLITS: List[str] = ["zod_train", "zod_val"]
+# The three subsets of ZOD. The devkit reads Sequences and Drives with the same class (``ZodSequence``): drives are
+# longer sequences (zod/zod_drives.py).
+ZOD_FRAMES, ZOD_SEQUENCES, ZOD_DRIVES = "frames", "sequences", "drives"
+ZOD_SUBSETS: Tuple[str, ...] = (ZOD_FRAMES, ZOD_SEQUENCES, ZOD_DRIVES)
 
-# 123D split name -> key in ``trainval-frames-<version>.json``. Frames listed under "blacklisted" are never converted.
-ZOD_SPLIT_KEYS: Dict[str, str] = {"zod_train": "train", "zod_val": "val"}
+# 123D split name -> (subset, key in ``trainval-<subset>-<version>.json``). Entries listed under "blacklisted" are never
+# converted. The split names differ per subset because the ids of frames, sequences and drives overlap.
+ZOD_SPLIT_SUBSETS: Dict[str, Tuple[str, str]] = {
+    "zod_train": (ZOD_FRAMES, "train"),
+    "zod_val": (ZOD_FRAMES, "val"),
+    "zod-sequences_train": (ZOD_SEQUENCES, "train"),
+    "zod-sequences_val": (ZOD_SEQUENCES, "val"),
+    "zod-drives_train": (ZOD_DRIVES, "train"),
+    "zod-drives_val": (ZOD_DRIVES, "val"),
+}
+ZOD_SPLITS: List[str] = list(ZOD_SPLIT_SUBSETS)
 ZOD_BLACKLISTED_KEY = "blacklisted"
 
 ZOD_VERSIONS: Tuple[str, ...] = ("full", "mini")
-ZOD_TRAINVAL_FILE = "trainval-frames-{version}.json"
+ZOD_TRAINVAL_FILE = "trainval-{subset}-{version}.json"  # zod/constants.py TRAINVAL_FILES
 
 ZOD_LIDAR_NAME = "velodyne"
+
+# Front camera: Kannala-Brandt model (calibration "camera_type": "kannala"), anonymized by blurring ("blur") or by
+# deep-fake replacement of faces and plates ("dnat"), in the folder camera_front_<anonymization>.
+ZOD_CAMERA_ANONYMIZATIONS: Tuple[str, ...] = ("blur", "dnat")
+ZOD_CAMERA_ID = CameraID.KBCAM_F0
+
+# Front radar of Sequences and Drives (calibration "radar_extrinsics").
+ZOD_RADAR_ID = RadarID.RADAR_FRONT
+ZOD_RADAR_NAME = "front"
+
+# Custom modalities: the annotations of the keyframe without a 123D modality, and the vehicle (CAN) signals.
+ZOD_ANNOTATIONS_MODALITY_ID = "zod_annotations"
+ZOD_VEHICLE_CONTROLS_MODALITY_ID = "zod_vehicle_controls"
+ZOD_VEHICLE_STATE_MODALITY_ID = "zod_vehicle_state"
 
 # The diode index of a point tells which of the three Velodynes measured it. The indices are 1-based: 1-128 the
 # VLS-128 on the roof, 129-144 and 145-160 the two VLP-16 (their points lie right and left of the vehicle, so they are

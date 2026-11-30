@@ -1,4 +1,4 @@
-"""Point cloud loader of the Zenseact Open Dataset (ZOD) Frames for path-based lidar I/O."""
+"""Lidar and radar loaders of the Zenseact Open Dataset (ZOD) for path-based I/O."""
 
 from __future__ import annotations
 
@@ -10,9 +10,11 @@ import numpy as np
 import numpy.typing as npt
 
 from py123d.datatypes import LidarFeature
-from py123d.parser.zod.utils.zod_constants import ZOD_EGO_RETURNS_BOX
+from py123d.datatypes.sensors.radar import RadarFeature
+from py123d.parser.zod.utils.zod_constants import ZOD_EGO_RETURNS_BOX, ZOD_RADAR_ID
 from py123d.parser.zod.utils.zod_utils import (
     ZodEgoMotion,
+    epoch_to_us,
     motion_compensate_points,
     read_json,
     zod_diode_to_lidar_ids_and_channels,
@@ -78,3 +80,66 @@ def load_zod_point_cloud_data_from_path(
         LidarFeature.TIMESTAMPS.serialize(): point_timestamps_us,
     }
     return points_ego.astype(np.float32), point_cloud_features
+
+
+@lru_cache(maxsize=4)
+def load_zod_radar_scans(npy_path: Path) -> np.ndarray:
+    """All detections of a ZOD radar file (one file per sequence), a structured array with the fields of the devkit's
+    ``RadarData`` (``zod/data_classes/sensor.py``): ``scan_index``, ``timestamp``, ``radar_range``, ``azimuth_angle``,
+    ``elevation_angle``, ``range_rate``, ``amplitude``, ``validity``, ``mode`` and ``quality``."""
+    return np.load(npy_path)
+
+
+def zod_radar_scan_times_us(npy_path: Union[Path, str]) -> Dict[int, int]:
+    """The time of each radar scan (scan index -> epoch microseconds)."""
+    scans = load_zod_radar_scans(Path(npy_path))
+    scan_indices, first = np.unique(scans["scan_index"], return_index=True)
+    times_us = epoch_to_us(scans["timestamp"][first])
+    return {int(index): int(time_us) for index, time_us in zip(scan_indices, times_us)}
+
+
+def load_zod_radar_point_cloud_data_from_path(
+    npy_path: Union[Path, str],
+    sensor_root: Union[Path, str],
+    load_kwargs: Optional[Dict[str, Any]],
+) -> Tuple[npt.NDArray[np.float32], Dict[str, np.ndarray]]:
+    """Loads one scan of a ZOD radar file in the reference frame.
+
+    The detections are given in spherical coordinates of the radar frame and are converted as the devkit's
+    ``RadarData.get_cartesian_coordinates`` (x = r cos(el) cos(az), y = r cos(el) sin(az), z = r sin(el)), then moved
+    with ``FC.radar_extrinsics`` into the reference frame. A radar scan is an instantaneous snapshot (not compensated).
+
+    :param npy_path: Absolute path to the radar file of a sequence.
+    :param sensor_root: The ZOD data root, against which ``calibration_path`` is resolved.
+    :param load_kwargs: ``scan_index`` (the scan to load) and ``calibration_path``.
+    :return: (N, 3) float32 points and the features ``ids``, ``timestamps`` (epoch microseconds),
+        ``radial_velocity`` (``range_rate``, m/s), ``received_signal_strength`` (``amplitude``), ``confidence``
+        (``quality``) and ``is_quality_valid`` (``validity``).
+    """
+    assert load_kwargs is not None, "ZOD radar loading needs the load kwargs written by the ZOD parser."
+    scans = load_zod_radar_scans(Path(npy_path))
+    scan = scans[scans["scan_index"] == int(load_kwargs["scan_index"])]
+    calibration = read_json(Path(sensor_root) / load_kwargs["calibration_path"])
+    radar_to_ego = np.asarray(calibration["FC"]["radar_extrinsics"], dtype=np.float64)
+
+    radar_range = scan["radar_range"].astype(np.float64)
+    azimuth = scan["azimuth_angle"].astype(np.float64)
+    elevation = scan["elevation_angle"].astype(np.float64)
+    points_radar = np.stack(
+        [
+            radar_range * np.cos(elevation) * np.cos(azimuth),
+            radar_range * np.cos(elevation) * np.sin(azimuth),
+            radar_range * np.sin(elevation),
+        ],
+        axis=-1,
+    )
+    points_ego = points_radar @ radar_to_ego[:3, :3].T + radar_to_ego[:3, 3]
+    features = {
+        RadarFeature.IDS.serialize(): np.full(len(scan), int(ZOD_RADAR_ID), dtype=np.uint8),
+        RadarFeature.TIMESTAMPS.serialize(): epoch_to_us(scan["timestamp"]),
+        RadarFeature.RADIAL_VELOCITY.serialize(): scan["range_rate"].astype(np.float32),
+        RadarFeature.RECEIVED_SIGNAL_STRENGTH.serialize(): scan["amplitude"].astype(np.float32),
+        RadarFeature.CONFIDENCE.serialize(): scan["quality"].astype(np.float32),
+        RadarFeature.IS_QUALITY_VALID.serialize(): scan["validity"].astype(np.uint8),
+    }
+    return points_ego.astype(np.float32), features

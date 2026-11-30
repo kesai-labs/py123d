@@ -1,4 +1,4 @@
-"""Time, ego motion, motion compensation and box helpers for the Zenseact Open Dataset (ZOD) Frames."""
+"""Time, calibration, ego motion, motion compensation and box helpers for the Zenseact Open Dataset (ZOD)."""
 
 from __future__ import annotations
 
@@ -12,7 +12,10 @@ import numpy as np
 import numpy.typing as npt
 from scipy.spatial.transform import Rotation
 
+from py123d.datatypes.sensors.kannala_brandt_camera import KannalaBrandtCameraMetadata, KannalaBrandtDistortion
 from py123d.datatypes.sensors.lidar import LidarMergedMetadata, LidarMetadata
+from py123d.datatypes.sensors.pinhole_camera import PinholeIntrinsics
+from py123d.datatypes.sensors.radar import RadarMetadata
 from py123d.datatypes.vehicle_state.dynamic_state import DynamicStateSE3
 from py123d.geometry import BoundingBoxSE3Index, PoseSE3, Vector3D
 from py123d.geometry.transform import rel_to_abs_se3_array
@@ -21,9 +24,12 @@ from py123d.parser.registry import ZodBoxDetectionLabel
 from py123d.parser.zod.utils.zod_constants import (
     ZOD_BOX_DETECTION_CLASS_FALLBACK,
     ZOD_BOX_DETECTION_LABELS,
+    ZOD_CAMERA_ID,
     ZOD_LIDAR_DIODE_RANGES,
     ZOD_MAX_BOX_RANGE_M,
     ZOD_MAX_POSE_EXTRAPOLATION_US,
+    ZOD_RADAR_ID,
+    ZOD_RADAR_NAME,
 )
 
 logger = logging.getLogger(__name__)
@@ -68,6 +74,86 @@ def zod_lidar_merged_metadata(lidar_to_ego: npt.NDArray[np.float64]) -> LidarMer
             for lidar_id, lidar_name, _, _ in ZOD_LIDAR_DIODE_RANGES
         }
     )
+
+
+def zod_camera_metadata(calibration: Dict[str, Any], camera_name: str) -> KannalaBrandtCameraMetadata:
+    """The metadata of the front camera from a ``calibration.json`` dictionary.
+
+    ZOD's front camera has the Kannala-Brandt model (``FC.camera_type`` "kannala"): ``FC.intrinsics`` is a 3x4 camera
+    matrix, ``FC.distortion`` the four coefficients of theta^3..theta^9 and ``FC.extrinsics`` the camera pose
+    (x right, y down, z forward) in the reference frame (devkit ``zod/data_classes/calibration.py``, projection in
+    ``zod/utils/geometry.py`` ``project_3d_to_2d_kannala``).
+    """
+    front = calibration["FC"]
+    camera_type = front.get("camera_type", "kannala")
+    assert camera_type == "kannala", f"Unsupported ZOD camera type {camera_type}."
+    camera_matrix = np.asarray(front["intrinsics"], dtype=np.float64)
+    width, height = (int(value) for value in front["image_dimensions"])
+    return KannalaBrandtCameraMetadata(
+        camera_name=camera_name,
+        camera_id=ZOD_CAMERA_ID,
+        intrinsics=PinholeIntrinsics(
+            fx=camera_matrix[0, 0], fy=camera_matrix[1, 1], cx=camera_matrix[0, 2], cy=camera_matrix[1, 2]
+        ),
+        distortion=KannalaBrandtDistortion(*np.asarray(front["distortion"], dtype=np.float64)),
+        width=width,
+        height=height,
+        camera_to_imu_se3=PoseSE3.from_transformation_matrix(np.asarray(front["extrinsics"], dtype=np.float64)),
+    )
+
+
+def zod_radar_metadata(calibration: Dict[str, Any]) -> Optional[RadarMetadata]:
+    """The metadata of the front radar from a ``calibration.json`` dictionary, None if it has no radar extrinsics
+    (ZOD Frames). ``FC.radar_extrinsics`` is the radar pose in the reference frame (devkit
+    ``zod/data_classes/calibration.py``)."""
+    radar_extrinsics = calibration["FC"].get("radar_extrinsics")
+    if radar_extrinsics is None:
+        return None
+    return RadarMetadata(
+        radar_name=ZOD_RADAR_NAME,
+        radar_id=ZOD_RADAR_ID,
+        radar_to_imu_se3=PoseSE3.from_transformation_matrix(np.asarray(radar_extrinsics, dtype=np.float64)),
+    )
+
+
+def epoch_to_us(values: npt.NDArray) -> npt.NDArray[np.int64]:
+    """Epoch times in seconds, microseconds or nanoseconds to microseconds, by their magnitude (times since 2001)."""
+    values = np.asarray(values)
+    if values.size == 0:
+        return values.astype(np.int64)
+    magnitude = float(np.nanmax(np.abs(values)))
+    if magnitude > 1e17:  # nanoseconds
+        return (values.astype(np.int64) + 500) // 1000
+    if magnitude > 1e14:  # microseconds
+        return values.astype(np.int64)
+    return np.round(values.astype(np.float64) * 1e6).astype(np.int64)  # seconds
+
+
+def nearest_assignment(
+    row_times_us: npt.NDArray[np.int64], sample_times_us: npt.NDArray[np.int64], tolerance_us: int
+) -> Dict[int, int]:
+    """Assigns to each row the nearest sample within ``tolerance_us``, each sample to at most one row.
+
+    Used to place asynchronous streams (camera, radar, vehicle signals) into the rows of a synchronized log.
+
+    :return: Mapping of row index to sample index.
+    """
+    row_times_us = np.asarray(row_times_us, dtype=np.int64)
+    sample_times_us = np.asarray(sample_times_us, dtype=np.int64)
+    assignment: Dict[int, int] = {}
+    if len(row_times_us) == 0 or len(sample_times_us) == 0:
+        return assignment
+    order = np.argsort(sample_times_us, kind="stable")
+    sorted_times = sample_times_us[order]
+    used = set()
+    for row, row_time in enumerate(row_times_us):
+        position = int(np.searchsorted(sorted_times, row_time))
+        candidates = [c for c in (position - 1, position) if 0 <= c < len(sorted_times)]
+        best = min(candidates, key=lambda c: abs(int(sorted_times[c]) - int(row_time)))
+        if abs(int(sorted_times[best]) - int(row_time)) <= tolerance_us and int(order[best]) not in used:
+            assignment[row] = int(order[best])
+            used.add(int(order[best]))
+    return assignment
 
 
 def zod_diode_to_lidar_ids_and_channels(
