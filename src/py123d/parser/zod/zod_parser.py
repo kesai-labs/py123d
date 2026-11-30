@@ -329,11 +329,16 @@ class _ZodLogData:
 
     def _lidar(self, index: int, scan_path: Path) -> ParsedLidar:
         scan_time_us = zod_scan_time_us(scan_path)
+        # The points of a scan are stored in time order (checked on 310 scans): the first and the last point give the
+        # sweep window without reading the file (a drive has thousands of scans).
         relative_times_us = np.load(scan_path, mmap_mode="r")["timestamp"]
+        first_us, last_us = int(relative_times_us[0]), int(relative_times_us[-1])
+        if first_us > last_us:
+            first_us, last_us = int(relative_times_us.min()), int(relative_times_us.max())
         return ParsedLidar(
             metadata=zod_lidar_merged_metadata(self.lidar_to_ego),
-            start_timestamp=Timestamp.from_us(scan_time_us + int(relative_times_us.min())),
-            end_timestamp=Timestamp.from_us(scan_time_us + int(relative_times_us.max())),
+            start_timestamp=Timestamp.from_us(scan_time_us + first_us),
+            end_timestamp=Timestamp.from_us(scan_time_us + last_us),
             iteration=index,
             dataset_root=self._root,
             relative_path=str(scan_path.relative_to(self._root)),
