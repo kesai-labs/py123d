@@ -98,11 +98,11 @@ Available Modalities
       carry the VLS-128 extrinsic. The returns from the ego vehicle are removed as in the devkit.
    * - Radars
      - ✓
-     - The front radar of the Sequences (``radar_front``: one file per sequence, about 16 Hz, ±50° azimuth, up to
-       250 m) as :class:`~py123d.datatypes.RadarID.RADAR_FRONT`, with ``FC.radar_extrinsics`` (the same for all cars:
-       3.85 m ahead of the rear axle, at the height of the reference frame, not rotated). Per detection:
-       ``radial_velocity`` (``range_rate``, m/s, negative when approaching), ``snr`` (``amplitude``, 10 to 41; ZOD
-       publishes no unit) and ``confidence`` (``quality``: 0, 1 or 2). Not converted: ``validity`` (1 for every
+     - The front radar of the Sequences and Drives (``radar_front``: one file per sequence or drive, about 16 Hz,
+       ±50° azimuth, up to 250 m) as :class:`~py123d.datatypes.RadarID.RADAR_FRONT`, with ``FC.radar_extrinsics``
+       (the same for all cars: 3.85 m ahead of the rear axle, at the height of the reference frame, not rotated). Per
+       detection: ``radial_velocity`` (``range_rate``, m/s, negative when approaching), ``snr`` (``amplitude``, 9 to
+       41; ZOD publishes no unit) and ``confidence`` (``quality``: 0, 1 or 2). Not converted: ``validity`` (1 for every
        detection) and ``mode`` (the range mode of a scan, up to 102 m, 178.5 m or 250 m, which follows the speed).
    * - IMU and GNSS
      - ✓
@@ -195,9 +195,11 @@ Dataset Issues
 * The ego poses of some frames have a heading far from the direction of travel (frame 062592 of the mini version:
   about 50 degrees off, from a poor OxTS solution); their scans do not line up.
 * A few 3D boxes have broken values (e.g. a pole 1.4e16 m away); boxes farther than 500 m are skipped.
-* The radar time stamps lie about 50 to 80 ms after the measurement: static radar detections line up best with the
-  LiDAR, and the ego speed seen by the radar with the ego poses, when the radar is placed that much earlier. The
-  conversion keeps the time stamps as given.
+* In the recordings of 2022 (all Sequences and 14 Drives) the radar time stamps lie about 50 to 80 ms after the
+  measurement: static radar detections line up best with the LiDAR, and the ego speed seen by the radar with the ego
+  poses, when the radar is placed that much earlier. The Drives of 2023-03-02 (000002 to 000017) show no such lag, but
+  about one in seven of their radar scans is missing (gaps of about 120 ms). The conversion keeps the time stamps as
+  given.
 * The radar elevation is never negative (0 to 10.2 degrees in steps of 0.11 degrees): the heights of the radar
   detections are coarse.
 * In 11 sequences (e.g. 000028 and 000029) the ego poses move backwards over a part of the sequence while the radar

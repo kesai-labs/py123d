@@ -83,10 +83,10 @@ def load_zod_point_cloud_data_from_path(
 
 @lru_cache(maxsize=4)
 def load_zod_radar_file(npy_path: Path) -> np.ndarray:
-    """All detections of a ZOD radar file (one per sequence), a structured array with the fields of the devkit's
-    ``RadarData`` (``zod/data_classes/sensor.py``): ``scan_index``, ``timestamp`` (epoch nanoseconds, one per scan),
-    ``radar_range``, ``azimuth_angle``, ``elevation_angle``, ``range_rate``, ``amplitude``, ``validity``, ``mode`` and
-    ``quality``."""
+    """All detections of a ZOD radar file (one per sequence or drive), a structured array with the fields of the
+    devkit's ``RadarData`` (``zod/data_classes/sensor.py``): ``scan_index``, ``timestamp`` (epoch nanoseconds, one per
+    scan), ``radar_range``, ``azimuth_angle``, ``elevation_angle``, ``range_rate``, ``amplitude``, ``validity``,
+    ``mode`` and ``quality``."""
     return np.load(npy_path)
 
 
@@ -109,7 +109,7 @@ def load_zod_radar_point_cloud_data_from_path(
     ``RadarData.get_cartesian_coordinates`` (x = r cos(el) cos(az), y = r cos(el) sin(az), z = r sin(el)), then moved
     with the radar extrinsic into the reference frame. A scan is a snapshot at one time (not compensated).
 
-    :param npy_path: Absolute path to the radar file of a sequence.
+    :param npy_path: Absolute path to the radar file of a sequence or drive.
     :param radar_metadatas: The metadata of the front radar (its extrinsic).
     :param load_kwargs: ``scan_index``, the scan to load.
     :return: (N, 3) float32 points and the features ``ids``, ``timestamps`` (epoch microseconds), ``radial_velocity``

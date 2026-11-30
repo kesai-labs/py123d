@@ -94,10 +94,10 @@ class ZodParser(BaseDatasetParser):
 
     Each frame, sequence or drive becomes one log, with one row per lidar scan: the scan as a merged sweep of the
     VLS-128 and the two VLP-16, motion compensated into the reference frame at one time, and the ego state at that
-    time. The front camera, the front radar (Sequences), and where present the OxTS GNSS/IMU (``oxts.hdf5``) and the
-    vehicle signals (``vehicle_data.hdf5``, read with h5py: ``pip install py123d[zod]``), are streams at their own
-    times. The annotations of the keyframe (3D and 2D boxes, the label map and ``zod_scene``) are attached to the
-    keyframe scan.
+    time. The front camera, the front radar (Sequences and Drives), and where present the OxTS GNSS/IMU
+    (``oxts.hdf5``) and the vehicle signals (``vehicle_data.hdf5``, read with h5py: ``pip install py123d[zod]``), are
+    streams at their own times. The annotations of the keyframe (3D and 2D boxes, the label map and ``zod_scene``) are
+    attached to the keyframe scan.
     """
 
     def __init__(
@@ -341,7 +341,7 @@ def _read_radars(
     root: Path, entry: ZodLogEntry, calibration: Dict[str, Any], start_us: int, end_us: int
 ) -> List[BaseModality]:
     """The scans of the front radar within [start_us, end_us], one per scan at its own time (about 16 Hz): the radar
-    file of a sequence covers about one second more than its ego poses on either side."""
+    file covers about one second more than the ego poses on either side."""
     radar_metadata = zod_radar_metadata(calibration)
     if radar_metadata is None:
         return []

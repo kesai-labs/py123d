@@ -42,7 +42,7 @@ ZOD_TRAINVAL_FILE = "trainval-{subset}-{version}.json"
 ZOD_CAMERA_ID = CameraID.KBCAM_F0
 ZOD_CAMERA_DIR = "camera_front_blur"
 
-# Front radar of the Sequences (calibration "radar_extrinsics"): one file per sequence with all its scans.
+# Front radar of the Sequences and Drives (calibration "radar_extrinsics"): one file per entry with all its scans.
 ZOD_RADAR_ID = RadarID.RADAR_FRONT
 ZOD_RADAR_NAME = "front"
 # In sync mode, a row takes of every other stream (camera, OxTS, vehicle data) the sample nearest to it within 50 ms:
