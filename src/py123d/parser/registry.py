@@ -574,3 +574,108 @@ class ShiftsBoxDetectionLabel(BoxDetectionLabel):
             ShiftsBoxDetectionLabel.PEDESTRIAN: DefaultBoxDetectionLabel.PERSON,
         }
         return mapping[self]
+
+
+@register_box_detection_label
+class ZodBoxDetectionLabel(BoxDetectionLabel):
+    """
+    Semantic labels of the 3D boxes of the Zenseact Open Dataset (ZOD) Frames, see [1]_ and [2]_.
+
+    ZOD annotates a class and, for some classes, a type (``properties.class`` and ``properties.type`` of
+    ``object_detection.json``). The labels are the (class, type) pairs found in the 3D boxes of all 100k frames.
+    ``*_UNCLEAR`` labels are the objects of a typed class that the annotators marked ``unclear``; these carry no type.
+    ``INCONCLUSIVE`` is the class ``Inconclusive`` (objects whose class could not be determined).
+
+    References
+    ----------
+    .. [1] https://arxiv.org/abs/2305.02008 (supplementary material, annotation taxonomy)
+    .. [2] https://github.com/zenseact/zod/blob/main/zod/anno/object.py
+    """
+
+    ANIMAL = 0
+    DYNAMIC_BARRIER = 1
+    INCONCLUSIVE = 2
+    PEDESTRIAN = 3
+    POLE_OBJECT_INCONCLUSIVE = 4
+    POLE_OBJECT_LAMP_POLE = 5
+    POLE_OBJECT_LANDMARK_POLE = 6
+    POLE_OBJECT_LARGE_LANDMARK_POLE = 7
+    POLE_OBJECT_OTHER = 8
+    POLE_OBJECT_PILLAR = 9
+    POLE_OBJECT_UNCLEAR = 10
+    TRAFFIC_BEACON = 11
+    TRAFFIC_GUIDE_ATTENTION = 12
+    TRAFFIC_GUIDE_BOLLARD = 13
+    TRAFFIC_GUIDE_INCONCLUSIVE = 14
+    TRAFFIC_GUIDE_OTHER = 15
+    TRAFFIC_GUIDE_REFLECTOR = 16
+    TRAFFIC_GUIDE_SNOW_MARKER = 17
+    TRAFFIC_GUIDE_UNCLEAR = 18
+    TRAFFIC_SIGN = 19
+    TRAFFIC_SIGNAL = 20
+    VEHICLE_BUS = 21
+    VEHICLE_CAR = 22
+    VEHICLE_HEAVY_EQUIP = 23
+    VEHICLE_INCONCLUSIVE = 24
+    VEHICLE_OTHER = 25
+    VEHICLE_TRAILER = 26
+    VEHICLE_TRAM_TRAIN = 27
+    VEHICLE_TRUCK = 28
+    VEHICLE_UNCLEAR = 29
+    VEHICLE_VAN = 30
+    VULNERABLE_VEHICLE_BICYCLE = 31
+    VULNERABLE_VEHICLE_INCONCLUSIVE = 32
+    VULNERABLE_VEHICLE_MOTORCYCLE = 33
+    VULNERABLE_VEHICLE_OTHER = 34
+    VULNERABLE_VEHICLE_PERSONAL_TRANSPORTER = 35
+    VULNERABLE_VEHICLE_STROLLER = 36
+    VULNERABLE_VEHICLE_UNCLEAR = 37
+    VULNERABLE_VEHICLE_WHEELCHAIR = 38
+
+    def to_default(self) -> DefaultBoxDetectionLabel:
+        """Inherited, see superclass."""
+        mapping = {
+            ZodBoxDetectionLabel.ANIMAL: DefaultBoxDetectionLabel.ANIMAL,
+            ZodBoxDetectionLabel.DYNAMIC_BARRIER: DefaultBoxDetectionLabel.BARRIER,
+            ZodBoxDetectionLabel.INCONCLUSIVE: DefaultBoxDetectionLabel.OTHER,
+            ZodBoxDetectionLabel.PEDESTRIAN: DefaultBoxDetectionLabel.PERSON,
+            ZodBoxDetectionLabel.POLE_OBJECT_INCONCLUSIVE: DefaultBoxDetectionLabel.GENERIC_OBJECT,
+            ZodBoxDetectionLabel.POLE_OBJECT_LAMP_POLE: DefaultBoxDetectionLabel.GENERIC_OBJECT,
+            ZodBoxDetectionLabel.POLE_OBJECT_LANDMARK_POLE: DefaultBoxDetectionLabel.GENERIC_OBJECT,
+            ZodBoxDetectionLabel.POLE_OBJECT_LARGE_LANDMARK_POLE: DefaultBoxDetectionLabel.GENERIC_OBJECT,
+            ZodBoxDetectionLabel.POLE_OBJECT_OTHER: DefaultBoxDetectionLabel.GENERIC_OBJECT,
+            ZodBoxDetectionLabel.POLE_OBJECT_PILLAR: DefaultBoxDetectionLabel.GENERIC_OBJECT,
+            ZodBoxDetectionLabel.POLE_OBJECT_UNCLEAR: DefaultBoxDetectionLabel.GENERIC_OBJECT,
+            ZodBoxDetectionLabel.TRAFFIC_BEACON: DefaultBoxDetectionLabel.GENERIC_OBJECT,
+            # NOTE: ZOD has no traffic cone class; its traffic guides are delineator posts, bollards, reflectors,
+            # snow markers and attention markers (about 0.1 x 0.15 x 0.85 m), mapped to barriers as in AV2 (bollard).
+            ZodBoxDetectionLabel.TRAFFIC_GUIDE_ATTENTION: DefaultBoxDetectionLabel.BARRIER,
+            ZodBoxDetectionLabel.TRAFFIC_GUIDE_BOLLARD: DefaultBoxDetectionLabel.BARRIER,
+            ZodBoxDetectionLabel.TRAFFIC_GUIDE_INCONCLUSIVE: DefaultBoxDetectionLabel.BARRIER,
+            ZodBoxDetectionLabel.TRAFFIC_GUIDE_OTHER: DefaultBoxDetectionLabel.BARRIER,
+            ZodBoxDetectionLabel.TRAFFIC_GUIDE_REFLECTOR: DefaultBoxDetectionLabel.BARRIER,
+            ZodBoxDetectionLabel.TRAFFIC_GUIDE_SNOW_MARKER: DefaultBoxDetectionLabel.BARRIER,
+            ZodBoxDetectionLabel.TRAFFIC_GUIDE_UNCLEAR: DefaultBoxDetectionLabel.BARRIER,
+            ZodBoxDetectionLabel.TRAFFIC_SIGN: DefaultBoxDetectionLabel.TRAFFIC_SIGN,
+            ZodBoxDetectionLabel.TRAFFIC_SIGNAL: DefaultBoxDetectionLabel.TRAFFIC_LIGHT,
+            ZodBoxDetectionLabel.VEHICLE_BUS: DefaultBoxDetectionLabel.VEHICLE,
+            ZodBoxDetectionLabel.VEHICLE_CAR: DefaultBoxDetectionLabel.VEHICLE,
+            ZodBoxDetectionLabel.VEHICLE_HEAVY_EQUIP: DefaultBoxDetectionLabel.VEHICLE,
+            ZodBoxDetectionLabel.VEHICLE_INCONCLUSIVE: DefaultBoxDetectionLabel.VEHICLE,
+            ZodBoxDetectionLabel.VEHICLE_OTHER: DefaultBoxDetectionLabel.VEHICLE,
+            ZodBoxDetectionLabel.VEHICLE_TRAILER: DefaultBoxDetectionLabel.VEHICLE,
+            ZodBoxDetectionLabel.VEHICLE_TRAM_TRAIN: DefaultBoxDetectionLabel.TRAIN,
+            ZodBoxDetectionLabel.VEHICLE_TRUCK: DefaultBoxDetectionLabel.VEHICLE,
+            ZodBoxDetectionLabel.VEHICLE_UNCLEAR: DefaultBoxDetectionLabel.VEHICLE,
+            ZodBoxDetectionLabel.VEHICLE_VAN: DefaultBoxDetectionLabel.VEHICLE,
+            # NOTE: ZOD's bicycle and motorcycle boxes include the rider (property ``with_rider``).
+            ZodBoxDetectionLabel.VULNERABLE_VEHICLE_BICYCLE: DefaultBoxDetectionLabel.TWO_WHEELER,
+            ZodBoxDetectionLabel.VULNERABLE_VEHICLE_INCONCLUSIVE: DefaultBoxDetectionLabel.OTHER,
+            ZodBoxDetectionLabel.VULNERABLE_VEHICLE_MOTORCYCLE: DefaultBoxDetectionLabel.TWO_WHEELER,
+            ZodBoxDetectionLabel.VULNERABLE_VEHICLE_OTHER: DefaultBoxDetectionLabel.OTHER,
+            ZodBoxDetectionLabel.VULNERABLE_VEHICLE_PERSONAL_TRANSPORTER: DefaultBoxDetectionLabel.OTHER,
+            ZodBoxDetectionLabel.VULNERABLE_VEHICLE_STROLLER: DefaultBoxDetectionLabel.OTHER,
+            ZodBoxDetectionLabel.VULNERABLE_VEHICLE_UNCLEAR: DefaultBoxDetectionLabel.OTHER,
+            ZodBoxDetectionLabel.VULNERABLE_VEHICLE_WHEELCHAIR: DefaultBoxDetectionLabel.OTHER,
+        }
+        return mapping[self]
