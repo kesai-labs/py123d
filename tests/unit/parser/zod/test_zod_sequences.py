@@ -96,9 +96,12 @@ def test_async_iteration_keeps_every_sample_in_time_order(tmp_path: Path):
     assert len(by_key["lidar.lidar_merged"]) == 9 and len(by_key["ego_state_se3"]) == 9
     assert len(by_key["camera.kbcam_f0"]) == 10  # all images (10.1 Hz over 1 s)
     assert len(by_key["radar.radar_merged"]) == 16
-    assert len(by_key["imu.oxts"]) == len(by_key["gnss.oxts"]) == 100  # 100 Hz
-    assert len(by_key["custom.zod_vehicle_controls"]) == len(by_key["custom.zod_vehicle_state"]) == 50
-    assert len(by_key["gnss.satellite"]) == 1
+    # The samples within the ego poses (scans 0 to 8, 0.889 s) and 0.1 s around them: 100 Hz OxTS, 50 Hz signals,
+    # the one satellite fix in the span (once, its time stamp is repeated in the file).
+    assert len(by_key["imu.oxts"]) == len(by_key["gnss.oxts"]) == 109
+    assert by_key["imu.oxts"][0] == T0_US - 100_000 and by_key["imu.oxts"][-1] == T0_US + 980_000
+    assert len(by_key["custom.zod_vehicle_controls"]) == len(by_key["custom.zod_vehicle_state"]) == 55
+    assert by_key["gnss.satellite"] == [T0_US]
 
 
 def test_the_camera_pose_is_the_ego_pose_at_the_image_time_with_the_extrinsic(tmp_path: Path):
@@ -135,14 +138,16 @@ def test_oxts_and_vehicle_data(tmp_path: Path):
     (log_parser,) = _sequence_parser(tmp_path).get_log_parsers()
     modalities = list(log_parser.iter_modalities_async())
     imu = next(m for m in modalities if isinstance(m, Imu))
-    assert imu.timestamp.time_us == T0_US
+    assert imu.timestamp.time_us == T0_US - 100_000
     assert imu.angular_velocity.array == pytest.approx([0.0, 0.0, np.deg2rad(-10.0)])  # in the OxTS frame (z down)
     assert imu.linear_acceleration.array == pytest.approx([0.5, 0.0, -9.81])
     # The OxTS frame is the reference frame rotated by 180 degrees about x.
     assert imu.metadata.imu_to_imu_se3.rotation_matrix == pytest.approx(np.diag([1.0, -1.0, -1.0]))
     oxts_fix = next(m for m in modalities if isinstance(m, Gnss) and m.metadata.gnss_id == "oxts")
     assert (oxts_fix.latitude, oxts_fix.longitude, oxts_fix.altitude) == pytest.approx((57.7, 11.9, 30.0))
-    assert oxts_fix.horizontal_accuracy == pytest.approx(0.05)
+    assert oxts_fix.horizontal_accuracy == pytest.approx(0.05) and oxts_fix.vertical_accuracy == pytest.approx(0.05)
+    assert oxts_fix.position_covariance == pytest.approx(np.diag([0.04**2, 0.03**2, 0.05**2]).reshape(9))
+    assert oxts_fix.velocity_ned == pytest.approx([6.0, 8.0, 0.1]) and oxts_fix.num_satellites == 17
     assert oxts_fix.metadata.datum_lla == pytest.approx((57.7, 11.9, 30.0))
     satellite = next(m for m in modalities if isinstance(m, Gnss) and m.metadata.gnss_id == "satellite")
     assert (satellite.latitude, satellite.longitude, satellite.num_satellites) == pytest.approx((57.7, 11.9, 9))
@@ -150,7 +155,7 @@ def test_oxts_and_vehicle_data(tmp_path: Path):
         m for m in modalities if isinstance(m, CustomModality) and m.metadata.modality_id == "zod_vehicle_controls"
     )
     assert controls.data == {"acceleration_pedal_ratio": 12.0, "steering_wheel_angle_rad": 0.1, "turn_indicator": 1}
-    assert controls.timestamp.time_us == T0_US
+    assert controls.timestamp.time_us == T0_US - 100_000
 
 
 def test_options_turn_off_the_radar_and_the_vehicle_data(tmp_path: Path):

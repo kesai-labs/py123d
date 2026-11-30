@@ -290,7 +290,8 @@ OXTS_GPS_EPOCH_S = datetime(1980, 1, 6, tzinfo=timezone.utc).timestamp()
 def _write_oxts(path: Path, num_scans: int) -> None:
     import h5py
 
-    times_us = np.arange(T0_US, T0_US + num_scans * SCAN_PERIOD_US, 10_000)
+    # 100 Hz from 0.2 s before the first scan to 0.4 s after the last one (the real files cover -5 s to +25 s).
+    times_us = np.arange(T0_US - 200_000, T0_US + (num_scans - 1) * SCAN_PERIOD_US + 400_000, 10_000)
     n = len(times_us)
     with h5py.File(path, "w") as file:
         file["timestamp"] = times_us / 1e6 - OXTS_GPS_EPOCH_S - OXTS_LEAP_SECONDS
@@ -307,14 +308,21 @@ def _write_oxts(path: Path, num_scans: int) -> None:
         file["posAlt"] = np.full(n, 30.0)
         file["stdDevPosNorth"] = np.full(n, 0.03)
         file["stdDevPosEast"] = np.full(n, 0.04)
+        file["stdDevPosDown"] = np.full(n, 0.05)
+        file["satellites"] = np.full(n, 17.0)
         file["velForward"] = np.full(n, 10.0)
+        file["velNorth"] = np.full(n, 6.0)
+        file["velEast"] = np.full(n, 8.0)
+        file["velDown"] = np.full(n, 0.1)
 
 
 def _write_vehicle_data(path: Path, num_scans: int) -> None:
     import h5py
 
-    times_ns = np.arange(T0_US, T0_US + num_scans * SCAN_PERIOD_US, 20_000) * 1000
-    satellite_ns = times_ns[::50]
+    # 50 Hz signals and a 1 Hz satellite fix (with a repeated time stamp) over 2 s before and after the log (the real
+    # files cover about an hour).
+    times_ns = np.arange(T0_US - 2_000_000, T0_US + 3_000_000, 20_000) * 1000
+    satellite_ns = np.array([T0_US - 1_000_000, T0_US, T0_US, T0_US + 1_500_000]) * 1000
     with h5py.File(path, "w") as file:
         controls = file.create_group("ego_vehicle_controls")
         controls["timestamp/nanoseconds/value"] = times_ns

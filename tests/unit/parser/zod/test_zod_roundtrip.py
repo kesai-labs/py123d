@@ -81,7 +81,7 @@ def test_a_sequence_roundtrips_through_the_log_writer(tmp_path: Path, async_conv
 
     # All samples are stored in async mode (the scene's timestamp queries cover its iteration window only).
     assert scene._modality_table("radar.radar_merged").num_rows == (16 if async_conversion else 9)
-    assert scene._modality_table("imu.oxts").num_rows == (100 if async_conversion else 9)
+    assert scene._modality_table("imu.oxts").num_rows == (109 if async_conversion else 9)
     assert scene._modality_table("camera.kbcam_f0").num_rows == (10 if async_conversion else 9)
     radar_timestamps = scene.get_all_modality_timestamps(ModalityType.RADAR, RadarID.RADAR_MERGED)
     radar = scene.get_modality_at_timestamp(radar_timestamps[2], ModalityType.RADAR, RadarID.RADAR_MERGED)

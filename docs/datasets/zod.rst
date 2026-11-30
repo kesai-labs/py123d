@@ -9,8 +9,9 @@ OxTS GNSS/IMU and the vehicle's own signals. It has three subsets, all converted
 entry:
 
 - **Frames**: 100k annotated keyframes, each with about two seconds of lidar around it.
-- **Sequences**: 1473 sequences of about 20 s with all sensors and the annotations of one keyframe.
-- **Drives**: 29 drives of a few minutes (read by the devkit as long sequences).
+- **Sequences**: 1473 sequences of about 20 s with all sensors and the annotations of one keyframe (objects, lane
+  markings, ego road, traffic signs).
+- **Drives**: 29 drives of a few minutes with all sensors and no annotations (read by the devkit as long sequences).
 
 
 .. dropdown:: Overview
@@ -49,7 +50,10 @@ keyframe scan (the scan nearest to ``keyframe_time``), Sequences and Drives ever
   VLS-128 faces forward) for the others.
 - The ego pose of a row is interpolated at that time (SLERP), its velocity, acceleration and angular velocity are
   central differences of the ego poses.
-- The front camera (10 Hz), the radar (about 17 Hz), the OxTS (100 Hz) and the vehicle signals have their own times.
+- The front camera (10.1 Hz), the radar (about 17 Hz), the OxTS (100 Hz) and the vehicle signals (50 and 100 Hz,
+  satellite 1 to 12 Hz) have their own times; ``ego_motion.json`` has a pose at every lidar scan and camera image.
+  The OxTS and vehicle files cover more than the entry (the OxTS from 5 s before to 25 s after, the vehicle signals
+  about an hour around it); only the samples within the ego poses are kept.
   A synchronized conversion puts into each row the sample of every stream nearest to its time (within half the
   stream's period, each sample in at most one row); ``async_conversion=true`` keeps every sample.
 - At the keyframe: the 3D boxes, the annotation label map and the annotation record (below).
@@ -115,8 +119,9 @@ Available Modalities
    * - IMU and GNSS
      - ✓
      - Where ``oxts.hdf5`` is present: the OxTS gyroscope and accelerometer (:class:`~py123d.datatypes.Imu`
-       ``imu.oxts``, in the OxTS frame: x forward, y right, z down) and position fixes (``gnss.oxts``, with the origin
-       of the ego poses as datum). Sequences and Drives: the vehicle's satellite positioning (``gnss.satellite``).
+       ``imu.oxts``, in the OxTS frame: x forward, y right, z down, with the extrinsic rotation into the reference
+       frame) and position fixes (``gnss.oxts``: position standard deviations, satellites, NED velocity, the origin of
+       the ego poses as datum). Sequences and Drives: the vehicle's satellite positioning (``gnss.satellite``).
    * - Custom
      - ✓
      -
@@ -195,6 +200,9 @@ Dataset Issues
   about 50 degrees off, from a poor OxTS solution). Their sweeps do not line up; the parser warns about each such entry.
 * Some scans are incomplete (frame 062592: 4 of its 21 scans hold about 35k instead of 225k points).
 * A few 3D boxes have broken values (e.g. a pole 1.4e16 m away); boxes farther than 500 m are skipped.
+* The altitude reference of the OxTS ``posAlt`` (WGS-84 ellipsoid or geoid; the files also give the ``undulation``,
+  35 to 40 m) is not documented; it is stored as given.
+* The mini Sequences and Drives list radar files that are not in their archives.
 * Not converted: the radar ``mode`` field, the camera's ``undistortion`` coefficients (the model is inverted
   numerically), the OxTS orientation, velocities and ECEF positions, and the tire steering angle (ZOD gives the
   steering wheel angle without the steering ratio).

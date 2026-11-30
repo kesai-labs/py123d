@@ -410,6 +410,8 @@ class _ZodLogData:
             if not (self._root / radar_path).exists():
                 continue
             for scan_index, time_us in sorted(zod_radar_scan_times_us(self._root / radar_path).items()):
+                if not self._within_ego_motion(time_us):
+                    continue
                 radars.append(
                     ParsedRadar(
                         metadata=merged_metadata,
@@ -440,13 +442,17 @@ class _ZodLogData:
             vehicle_signal_samples,
         )
 
+        # The files cover more than the log: keep the samples within the ego poses (and the extrapolation margin).
+        start_us = int(self.ego_motion.timestamps_us[0]) - ZOD_MAX_POSE_EXTRAPOLATION_US
+        end_us = int(self.ego_motion.timestamps_us[-1]) + ZOD_MAX_POSE_EXTRAPOLATION_US
         if has_oxts:
-            oxts = read_zod_oxts(self._root / oxts_path)  # type: ignore[operator]
+            oxts = read_zod_oxts(self._root / oxts_path).clipped(start_us, end_us)  # type: ignore[operator]
             streams["oxts_imu"] = oxts_imu_samples(oxts)  # type: ignore[assignment]
             origin = read_json(self._root / self._entry.ego_motion_path).get("origin_lat_lon")
             streams["oxts_gnss"] = oxts_gnss_samples(oxts, origin)  # type: ignore[assignment]
         if has_vehicle_data:
             groups = read_zod_vehicle_data(self._root / vehicle_data_path)  # type: ignore[operator]
+            groups = {group: series.clipped(start_us, end_us) for group, series in groups.items()}
             for group, modality_id in VEHICLE_GROUP_MODALITY_IDS.items():
                 if group in groups:
                     streams[group] = vehicle_signal_samples(groups[group], modality_id)  # type: ignore[assignment]
