@@ -21,6 +21,7 @@ from py123d.datatypes import (
     Timestamp,
 )
 from py123d.datatypes.modalities.base_modality import BaseModality
+from py123d.datatypes.sensors.radar import RadarMergedMetadata
 from py123d.geometry import BoundingBoxSE3, PoseSE3
 from py123d.parser.base_dataset_parser import (
     BaseDatasetParser,
@@ -29,6 +30,7 @@ from py123d.parser.base_dataset_parser import (
     ModalitiesSync,
     ParsedCamera,
     ParsedLidar,
+    ParsedRadar,
 )
 from py123d.parser.camera_segmentation_registry import ZodCameraSegmentationLabel
 from py123d.parser.physical_ai_av.utils.physical_ai_av_helper import find_closest_index
@@ -39,6 +41,7 @@ from py123d.parser.zod.utils.zod_constants import (
     ZOD_DATASET_NAME,
     ZOD_EGO_STATE_SE3_METADATA,
     ZOD_MAX_POSE_EXTRAPOLATION_US,
+    ZOD_RADAR_ID,
     ZOD_SPLITS,
     ZOD_SYNC_MAX_OFFSET_US,
     ZOD_TRAINVAL_FILE,
@@ -50,6 +53,7 @@ from py123d.parser.zod.utils.zod_utils import (
     zod_lidar_merged_metadata,
     zod_lidar_to_ego_matrix,
     zod_objects_to_boxes,
+    zod_radar_metadata,
     zod_scan_time_us,
     zod_time_to_us,
 )
@@ -62,6 +66,7 @@ from py123d.parser.zod.utils.zod_vehicle_data import (
     satellite_gnss_samples,
     vehicle_signal_samples,
 )
+from py123d.parser.zod.zod_sensor_io import zod_radar_scan_times_us
 
 logger = logging.getLogger(__name__)
 
@@ -81,6 +86,7 @@ class ZodLogEntry:
     metadata_path: Optional[str]
     oxts_path: Optional[str]
     vehicle_data_path: Optional[str]
+    radar_paths: Tuple[str, ...]
 
 
 class ZodParser(BaseDatasetParser):
@@ -88,9 +94,10 @@ class ZodParser(BaseDatasetParser):
 
     Each frame, sequence or drive becomes one log, with one row per lidar scan: the scan as a merged sweep of the
     VLS-128 and the two VLP-16, motion compensated into the reference frame at one time, and the ego state at that
-    time. The front camera, and where present the OxTS GNSS/IMU (``oxts.hdf5``) and the vehicle signals
-    (``vehicle_data.hdf5``, read with h5py: ``pip install py123d[zod]``), are streams at their own times. The
-    annotations of the keyframe (3D and 2D boxes, the label map and ``zod_scene``) are attached to the keyframe scan.
+    time. The front camera, the front radar (Sequences), and where present the OxTS GNSS/IMU (``oxts.hdf5``) and the
+    vehicle signals (``vehicle_data.hdf5``, read with h5py: ``pip install py123d[zod]``), are streams at their own
+    times. The annotations of the keyframe (3D and 2D boxes, the label map and ``zod_scene``) are attached to the
+    keyframe scan.
     """
 
     def __init__(
@@ -258,7 +265,9 @@ class ZodLogParser(BaseLogParser):
                         )
                     )
 
-        streams = [stream for stream in [cameras, *_read_vehicle_streams(root, entry, first_us, last_us)] if stream]
+        radars = _read_radars(root, entry, calibration, first_us, last_us)
+        vehicle_streams = _read_vehicle_streams(root, entry, first_us, last_us)
+        streams = [stream for stream in [cameras, radars, *vehicle_streams] if stream]
         keyframe_modalities = _keyframe_modalities(root, entry, lidar_to_ego, ego_motion, camera_metadata)
         return sweep_times_us, ego_states, lidars, streams, keyframe_index, keyframe_modalities
 
@@ -328,6 +337,34 @@ def _keyframe_modalities(
     return modalities
 
 
+def _read_radars(
+    root: Path, entry: ZodLogEntry, calibration: Dict[str, Any], start_us: int, end_us: int
+) -> List[BaseModality]:
+    """The scans of the front radar within [start_us, end_us], one per scan at its own time (about 16 Hz): the radar
+    file of a sequence covers about one second more than its ego poses on either side."""
+    radar_metadata = zod_radar_metadata(calibration)
+    if radar_metadata is None:
+        return []
+    merged_metadata = RadarMergedMetadata({ZOD_RADAR_ID: radar_metadata})
+    radars: List[BaseModality] = []
+    for radar_path in entry.radar_paths:
+        if not (root / radar_path).exists():
+            continue
+        for scan_index, time_us in sorted(zod_radar_scan_times_us(root / radar_path).items(), key=lambda item: item[1]):
+            if start_us <= time_us <= end_us:
+                radars.append(
+                    ParsedRadar(
+                        metadata=merged_metadata,
+                        timestamp=Timestamp.from_us(time_us),
+                        dataset_root=root,
+                        relative_path=radar_path,
+                        iteration=scan_index,
+                        load_kwargs={"scan_index": scan_index},
+                    )
+                )
+    return radars
+
+
 def _read_vehicle_streams(root: Path, entry: ZodLogEntry, start_us: int, end_us: int) -> List[List[BaseModality]]:
     """The OxTS IMU and GNSS samples (``oxts.hdf5``) and the vehicle signals and satellite fixes
     (``vehicle_data.hdf5``) within [start_us, end_us]: the files cover more than the log (the OxTS from 5 s before
@@ -367,4 +404,5 @@ def _log_entry_from_info(info: Dict, split: str) -> ZodLogEntry:
         metadata_path=info.get("metadata_path"),
         oxts_path=info.get("oxts_path"),
         vehicle_data_path=info.get("vehicle_data_path"),
+        radar_paths=tuple(str(frame["filepath"]) for frame in (info.get("radar_frames") or {}).get("front", [])),
     )

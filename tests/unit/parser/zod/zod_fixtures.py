@@ -27,6 +27,9 @@ KEYFRAME_OFFSET_US = 28_732  # keyframe (camera) time after the file-name time o
 LIDAR_TO_EGO = np.array([[0.0, 1.0, 0.0, 1.06], [-1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 1.7], [0.0, 0.0, 0.0, 1.0]])
 # The front camera (x right, y down, z forward), 2 m ahead of the rear axle and 1.1 m above it.
 CAMERA_TO_EGO = np.array([[0.0, 0.0, 1.0, 2.0], [-1.0, 0.0, 0.0, 0.0], [0.0, -1.0, 0.0, 1.1], [0.0, 0.0, 0.0, 1.0]])
+# The front radar, 3.852 m ahead of the rear axle (the extrinsic of all ZOD sequences).
+RADAR_TO_EGO = np.array([[1.0, 0.0, 0.0, 3.852], [0.0, 1.0, 0.0, -0.006], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]])
+RADAR_PERIOD_US = 60_000
 # A small image (the real one is 3848x2168) with the distortion of mini frame 009158.
 IMAGE_WIDTH, IMAGE_HEIGHT = 96, 54
 CALIBRATION = {
@@ -35,6 +38,7 @@ CALIBRATION = {
         "intrinsics": [[46.43, 0.0, 47.95, 0.0], [0.0, 46.43, 27.88, 0.0], [0.0, 0.0, 1.0, 0.0]],
         "extrinsics": CAMERA_TO_EGO.tolist(),
         "lidar_extrinsics": LIDAR_TO_EGO.tolist(),
+        "radar_extrinsics": RADAR_TO_EGO.tolist(),
         "image_dimensions": [IMAGE_WIDTH, IMAGE_HEIGHT],
         "distortion": [-0.005929819386850717, -0.05365762817412967, 0.06591502408612318, -0.02476903349497533],
     }
@@ -151,16 +155,69 @@ def write_sequence(
     objects: Optional[List[Dict]] = None,
     annotations: Optional[Dict[str, object]] = None,
     with_vehicle_data: bool = False,
+    with_radar: bool = False,
 ) -> Dict:
     """Writes a sequence of 9 scans (keyframe scan 4) with 10 images at 10.1 Hz, one at the keyframe time, and, with
-    ``with_vehicle_data`` (needs h5py), ``oxts.hdf5`` and ``vehicle_data.hdf5``; returns its info."""
+    ``with_vehicle_data`` (needs h5py), ``oxts.hdf5`` and ``vehicle_data.hdf5``, with ``with_radar`` the radar file;
+    returns its info."""
     keyframe_time_us = T0_US + 4 * SCAN_PERIOD_US + KEYFRAME_OFFSET_US  # the time of an image, as in ZOD
     image_times_us = [keyframe_time_us + (k - 4) * CAMERA_PERIOD_US for k in range(10)]
     info = write_entry(root, f"sequences/{sequence_id}", sequence_id, range(9), 4, image_times_us, objects, annotations)
     if with_vehicle_data:
         _write_oxts(root / info["oxts_path"])
         _write_vehicle_data(root / info["vehicle_data_path"])
+    if with_radar:
+        radar_path = f"sequences/{sequence_id}/radar_front/{sequence_id}_india_FC_{zod_time_str(T0_US)}.npy"
+        (root / radar_path).parent.mkdir(parents=True)
+        np.save(root / radar_path, make_radar_file(RADAR_WORLD_POINTS))
+        info["radar_frames"] = {"front": [{"filepath": radar_path, "time": zod_time_str(T0_US)}]}
     return info
+
+
+RADAR_DTYPE = [
+    ("scan_index", "<u4"),
+    ("timestamp", "<i8"),
+    ("radar_range", "<f4"),
+    ("azimuth_angle", "<f4"),
+    ("elevation_angle", "<f4"),
+    ("range_rate", "<f4"),
+    ("amplitude", "<f4"),
+    ("validity", "i1"),
+    ("mode", "u1"),
+    ("quality", "u1"),
+]
+RADAR_WORLD_POINTS = np.array([[40.0, 5.0, 1.0], [25.0, -3.0, 0.5]])
+
+
+def radar_scan_times_us() -> np.ndarray:
+    """Scans every 60 ms from 1 s before the first scan of the sequence to 1 s after its last (as the real files)."""
+    return np.arange(T0_US - 1_000_000, T0_US + 8 * SCAN_PERIOD_US + 1_000_000, RADAR_PERIOD_US)
+
+
+def make_radar_file(world_points: np.ndarray) -> np.ndarray:
+    """A radar file measuring static world points in every scan (spherical coordinates of the radar frame, the range
+    rate of an ego driving at 10 m/s), with the epoch nanosecond time stamp of the scan."""
+    rows = []
+    for scan_index, time_us in enumerate(radar_scan_times_us()):
+        radar_to_world = constant_velocity_pose(int(time_us)) @ RADAR_TO_EGO
+        for k, point in enumerate(world_points):
+            q = (np.linalg.inv(radar_to_world) @ np.append(point, 1.0))[:3]
+            r = float(np.linalg.norm(q))
+            rows.append(
+                (
+                    scan_index,
+                    int(time_us) * 1000,
+                    r,
+                    np.arctan2(q[1], q[0]),
+                    np.arcsin(q[2] / r),
+                    -10.0 * q[0] / r,
+                    20.0 + k,
+                    1,
+                    0,
+                    2 - k,
+                )
+            )
+    return np.array(rows, dtype=RADAR_DTYPE)
 
 
 OXTS_LEAP_SECONDS = 18
@@ -221,7 +278,7 @@ def _write_vehicle_data(path: Path) -> None:
 
 def convert_with_log_writer(tmp_path: Path, info: Dict, async_conversion: bool) -> ArrowSceneAPI:
     """Writes the sequence of ``info`` (``trainval-sequences-mini.json`` under ``tmp_path / "zod"``) with the Arrow log
-    writer (kedec lidar, JPEG camera, inferred ego dynamics) and opens it with the scene API."""
+    writer (kedec lidar and radar, JPEG camera, inferred ego dynamics) and opens it with the scene API."""
     write_trainval(tmp_path / "zod", "sequences", "mini", [info], [], [])
     (log_parser,) = ZodParser(splits=["zod-sequences-mini_train"], zod_data_root=tmp_path / "zod").get_log_parsers()
     config = LogWriterConfig(
@@ -229,6 +286,8 @@ def convert_with_log_writer(tmp_path: Path, info: Dict, async_conversion: bool) 
         camera_store_option="jpeg_binary",
         lidar_store_option="binary",
         lidar_codec="kedec",
+        radar_store_option="binary",
+        radar_codec="kedec",
         infer_ego_dynamics=True,
     )
     writer = ArrowLogWriter(

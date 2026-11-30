@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Tuple, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 import numpy as np
 import numpy.typing as npt
@@ -13,6 +13,7 @@ import numpy.typing as npt
 from py123d.datatypes.sensors.kannala_brandt_camera import KannalaBrandtCameraMetadata, KannalaBrandtDistortion
 from py123d.datatypes.sensors.lidar import LidarMergedMetadata, LidarMetadata
 from py123d.datatypes.sensors.pinhole_camera import PinholeIntrinsics
+from py123d.datatypes.sensors.radar import RadarMetadata
 from py123d.geometry import BoundingBoxSE3Index, PoseSE3
 from py123d.geometry.transform import rel_to_abs_se3_array
 from py123d.geometry.utils.rotation_utils import (
@@ -28,6 +29,8 @@ from py123d.parser.zod.utils.zod_constants import (
     ZOD_LIDAR_DIODE_RANGES,
     ZOD_MAX_BOX_RANGE_M,
     ZOD_MAX_POSE_EXTRAPOLATION_US,
+    ZOD_RADAR_ID,
+    ZOD_RADAR_NAME,
 )
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
@@ -84,6 +87,19 @@ def zod_camera_metadata(calibration: Dict[str, Any]) -> KannalaBrandtCameraMetad
         width=width,
         height=height,
         camera_to_imu_se3=PoseSE3.from_transformation_matrix(np.asarray(front["extrinsics"], dtype=np.float64)),
+    )
+
+
+def zod_radar_metadata(calibration: Dict[str, Any]) -> Optional[RadarMetadata]:
+    """The metadata of the front radar from a ``calibration.json`` dictionary: ``FC.radar_extrinsics`` is the radar
+    pose in the reference frame (devkit ``Calibration.from_dict``); None without it (ZOD Frames)."""
+    radar_extrinsics = calibration["FC"].get("radar_extrinsics")
+    if radar_extrinsics is None:
+        return None
+    return RadarMetadata(
+        radar_name=ZOD_RADAR_NAME,
+        radar_id=ZOD_RADAR_ID,
+        radar_to_imu_se3=PoseSE3.from_transformation_matrix(np.asarray(radar_extrinsics, dtype=np.float64)),
     )
 
 

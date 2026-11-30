@@ -21,6 +21,7 @@ import numpy as np
 from py123d.datatypes.detections.box_detections_metadata import BoxDetectionsSE3Metadata
 from py123d.datatypes.sensors.base_camera import CameraID
 from py123d.datatypes.sensors.lidar import LidarID
+from py123d.datatypes.sensors.radar import RadarID
 from py123d.datatypes.vehicle_state.ego_state_metadata import EgoStateSE3Metadata
 from py123d.geometry import PoseSE3
 from py123d.parser.registry import ZodBoxDetectionLabel
@@ -40,6 +41,10 @@ ZOD_TRAINVAL_FILE = "trainval-{subset}-{version}.json"
 # Front camera: Kannala-Brandt model (calibration "camera_type": "kannala"), the blurred images (the devkit default).
 ZOD_CAMERA_ID = CameraID.KBCAM_F0
 ZOD_CAMERA_DIR = "camera_front_blur"
+
+# Front radar of the Sequences (calibration "radar_extrinsics"): one file per sequence with all its scans.
+ZOD_RADAR_ID = RadarID.RADAR_FRONT
+ZOD_RADAR_NAME = "front"
 # In sync mode, a row takes of every other stream (camera, OxTS, vehicle data) the sample nearest to it within 50 ms:
 # half a camera period (10.1 Hz) and less than half a lidar period (about 9 Hz), so a sample is in at most one row.
 ZOD_SYNC_MAX_OFFSET_US = 50_000
