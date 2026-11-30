@@ -97,7 +97,7 @@ Open `http://localhost:8080` to browse the converted scenes interactively.
   </thead>
   <tbody>
     <tr>
-      <td rowspan="6"><b>Manual</b></td>
+      <td rowspan="9"><b>Manual</b></td>
       <td align="left"><a href="https://www.nuscenes.org/">nuScenes</a></td>
       <td>2020</td><td>5.6</td><td>100.9</td><td>1,000</td>
       <td>6&nbsp;/&nbsp;12</td><td>1&nbsp;/&nbsp;20</td>
@@ -132,6 +132,24 @@ Open `http://localhost:8080` to browse the converted scenes interactively.
       <td>2022</td><td>2.7</td><td>73.7</td><td>9</td>
       <td>4&nbsp;/&nbsp;10</td><td>1&nbsp;/&nbsp;10</td>
       <td>✓&nbsp;/&nbsp;10</td><td>✗</td><td>✓</td>
+    </tr>
+    <tr>
+      <td align="left"><a href="https://zod.zenseact.com/">ZOD Frames</a></td>
+      <td>2023</td><td>61.7</td><td>2,757.0</td><td>100,000</td>
+      <td>1&nbsp;/&nbsp;–‡</td><td>3&nbsp;/&nbsp;9</td>
+      <td>✓&nbsp;/&nbsp;–‡</td><td>✗</td><td>✗</td>
+    </tr>
+    <tr>
+      <td align="left">&nbsp;&nbsp;– <a href="https://zod.zenseact.com/">Sequences</a></td>
+      <td>2023</td><td>8.2</td><td>422.0</td><td>1,473</td>
+      <td>1&nbsp;/&nbsp;10</td><td>3&nbsp;/&nbsp;9</td>
+      <td>✓&nbsp;/&nbsp;–‡</td><td>✗</td><td>✗</td>
+    </tr>
+    <tr>
+      <td align="left">&nbsp;&nbsp;– <a href="https://zod.zenseact.com/">Drives</a></td>
+      <td>2023</td><td>1.6</td><td>64.4</td><td>29</td>
+      <td>1&nbsp;/&nbsp;10</td><td>3&nbsp;/&nbsp;9</td>
+      <td>✗</td><td>✗</td><td>✗</td>
     </tr>
     <tr>
       <td rowspan="7"><b>Auto-labeled</b></td>
@@ -193,7 +211,8 @@ Open `http://localhost:8080` to browse the converted scenes interactively.
 </table>
 
 <sub><i>* Computed only from the non-overlapping 20&nbsp;s training files. &nbsp;
-† Released for a 120&nbsp;h subset; full coverage on mini.</i></sub>
+† Released for a 120&nbsp;h subset; full coverage on mini. &nbsp;
+‡ One annotated keyframe per log (ZOD Frames: one image per log).</i></sub>
 
 
 ## 📝 Changelog
