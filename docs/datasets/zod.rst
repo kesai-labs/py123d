@@ -4,8 +4,8 @@ ZOD
 ---
 
 The Zenseact Open Dataset (ZOD) is a multi-modal dataset recorded over two years in 14 European countries with an
-8 MP front camera (Kannala-Brandt fisheye model), one Velodyne VLS-128 and two VLP-16 lidars, a front radar, an
-OxTS GNSS/IMU and the vehicle's own signals. It has three subsets, all converted by the same parser, one 123D log per
+8 MP front camera (Kannala-Brandt fisheye model), one Velodyne VLS-128 and two VLP-16 lidars, an OxTS
+GNSS/IMU and the vehicle's own signals. It has three subsets, all converted by the same parser, one 123D log per
 entry:
 
 - **Frames**: 100k annotated keyframes, each with about two seconds of lidar around it.
@@ -50,8 +50,7 @@ keyframe scan (the scan nearest to ``keyframe_time``), Sequences and Drives ever
   VLS-128 faces forward) for the others.
 - The ego pose of a row is interpolated at that time (SLERP), its velocity, acceleration and angular velocity are
   central differences of the ego poses.
-- The front camera (10.1 Hz), the radar (about 17 Hz), the OxTS (100 Hz) and the vehicle signals (50 and 100 Hz,
-  satellite 1 to 12 Hz) have their own times; ``ego_motion.json`` has a pose at every lidar scan and camera image.
+- The front camera (10.1 Hz), the OxTS (100 Hz) and the vehicle signals (50 and 100 Hz, satellite 1 to 12 Hz) have their own times; ``ego_motion.json`` has a pose at every lidar scan and camera image.
   The OxTS and vehicle files cover more than the entry (the OxTS from 5 s before to 25 s after, the vehicle signals
   about an hour around it); only the samples within the ego poses are kept.
   A synchronized conversion puts into each row the sample of every stream nearest to its time (within half the
@@ -110,12 +109,6 @@ Available Modalities
       Features: intensity, channel (diode index within its lidar) and the point times. ZOD publishes no extrinsics of
       the VLP-16, so all three carry the VLS-128 extrinsic. The returns from the ego vehicle are removed as in the
       devkit (``dataset.parser.remove_ego_returns=false`` keeps them).
-   * - Radar
-     - ✓
-     - Sequences and Drives: :class:`~py123d.datatypes.RadarID.RADAR_FRONT`, one scan per ``scan_index`` of the
-       radar file, from spherical coordinates into the reference frame (``FC.radar_extrinsics``). Features: point
-       times, radial velocity (``range_rate``), received signal strength (``amplitude``), confidence (``quality``) and
-       quality-valid flag (``validity``).
    * - IMU and GNSS
      - ✓
      - Where ``oxts.hdf5`` is present: the OxTS gyroscope and accelerometer (:class:`~py123d.datatypes.Imu`
@@ -168,7 +161,7 @@ layout:
   │       ├── camera_front_blur/    (optional)
   │       └── lidar_velodyne/
   ├── sequences/
-  │   └── 000000/                   (as a frame, plus radar_front/, oxts.hdf5 and vehicle_data.hdf5)
+  │   └── 000000/                   (as a frame, plus oxts.hdf5 and vehicle_data.hdf5)
   └── drives/
 
 Entries without calibration, ego motion or lidar scans are skipped with a warning.
@@ -190,7 +183,8 @@ Conversion
   must be set) and the original JPEG images. The annotation label maps are created in memory and need a camera store
   option other than ``"path"`` (or ``dataset.parser.camera_annotation_maps=false``). With ``codec=kedec`` the images
   are AV1 video (NVENC); ``gpus_per_task=null`` keeps Ray from reserving GPUs for a conversion without images
-  (the full Frames download).
+  (the full Frames download). With the CPU encoder (``video_codec_config.backend=svt``) a conversion process grows by
+  about 2 GB per 4K video without the separate AV1 writer memory fix (branch ``kesai/av1-writer-memory``).
 
 
 Dataset Issues
@@ -202,8 +196,8 @@ Dataset Issues
 * A few 3D boxes have broken values (e.g. a pole 1.4e16 m away); boxes farther than 500 m are skipped.
 * The altitude reference of the OxTS ``posAlt`` (WGS-84 ellipsoid or geoid; the files also give the ``undulation``,
   35 to 40 m) is not documented; it is stored as given.
-* The mini Sequences and Drives list radar files that are not in their archives.
-* Not converted: the radar ``mode`` field, the camera's ``undistortion`` coefficients (the model is inverted
+* Not converted: the front radar (the mini archives lack the radar files their entries list), the camera's
+  ``undistortion`` coefficients (the model is inverted
   numerically), the OxTS orientation, velocities and ECEF positions, and the tire steering angle (ZOD gives the
   steering wheel angle without the steering ratio).
 

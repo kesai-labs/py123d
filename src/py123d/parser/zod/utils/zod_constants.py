@@ -21,7 +21,6 @@ import numpy as np
 from py123d.datatypes.detections.box_detections_metadata import BoxDetectionsSE3Metadata
 from py123d.datatypes.sensors.base_camera import CameraID
 from py123d.datatypes.sensors.lidar import LidarID
-from py123d.datatypes.sensors.radar import RadarID
 from py123d.datatypes.vehicle_state.ego_state_metadata import EgoStateSE3Metadata
 from py123d.geometry import PoseSE3
 from py123d.parser.registry import ZodBoxDetectionLabel
@@ -55,10 +54,6 @@ ZOD_LIDAR_NAME = "velodyne"
 # deep-fake replacement of faces and plates ("dnat"), in the folder camera_front_<anonymization>.
 ZOD_CAMERA_ANONYMIZATIONS: Tuple[str, ...] = ("blur", "dnat")
 ZOD_CAMERA_ID = CameraID.KBCAM_F0
-
-# Front radar of Sequences and Drives (calibration "radar_extrinsics").
-ZOD_RADAR_ID = RadarID.RADAR_FRONT
-ZOD_RADAR_NAME = "front"
 
 # Custom modalities: the annotations of the keyframe without a 123D modality, and the vehicle (CAN) signals.
 ZOD_ANNOTATIONS_MODALITY_ID = "zod_annotations"

@@ -22,7 +22,6 @@ from py123d.datatypes import (
     Timestamp,
 )
 from py123d.datatypes.modalities.base_modality import BaseModality
-from py123d.datatypes.sensors.radar import RadarMergedMetadata
 from py123d.geometry import BoundingBoxSE3, PoseSE3
 from py123d.parser.base_dataset_parser import (
     BaseDatasetParser,
@@ -31,7 +30,6 @@ from py123d.parser.base_dataset_parser import (
     ModalitiesSync,
     ParsedCamera,
     ParsedLidar,
-    ParsedRadar,
 )
 from py123d.parser.camera_segmentation_registry import ZodCameraSegmentationLabel
 from py123d.parser.zod.utils.zod_annotations import rasterize_zod_image_annotations, zod_annotation_record
@@ -47,7 +45,6 @@ from py123d.parser.zod.utils.zod_constants import (
     ZOD_MAX_EGO_SIDESLIP_DEG,
     ZOD_MAX_POSE_EXTRAPOLATION_US,
     ZOD_MIN_SPEED_FOR_SIDESLIP_MPS,
-    ZOD_RADAR_ID,
     ZOD_SPLIT_SUBSETS,
     ZOD_SPLITS,
     ZOD_TRAINVAL_FILE,
@@ -61,7 +58,6 @@ from py123d.parser.zod.utils.zod_utils import (
     zod_lidar_merged_metadata,
     zod_lidar_to_ego_matrix,
     zod_objects_to_boxes,
-    zod_radar_metadata,
     zod_scan_time_us,
     zod_time_to_us,
 )
@@ -89,7 +85,6 @@ class ZodLogEntry:
     vehicle_data_path: Optional[str] = None
     annotation_paths: Tuple[Tuple[str, str], ...] = field(default_factory=tuple)
     camera_dirs: Tuple[Tuple[str, str], ...] = field(default_factory=tuple)
-    radar_paths: Tuple[str, ...] = field(default_factory=tuple)
 
 
 class ZodParser(BaseDatasetParser):
@@ -101,8 +96,8 @@ class ZodParser(BaseDatasetParser):
     - Lidar: one merged sweep (VLS-128 and two VLP-16) per scan, motion compensated into the reference frame at one
       time per sweep. Frames: the scans up to the keyframe scan (optionally the ones after it); Sequences and Drives:
       all scans.
-    - Ego states at the sweep times, the front camera (Kannala-Brandt), the front radar (Sequences and Drives), the
-      OxTS GNSS/IMU and the vehicle signals where present.
+    - Ego states at the sweep times, the front camera (Kannala-Brandt), and the OxTS GNSS/IMU and the vehicle signals
+      where present.
     - At the keyframe: the 3D boxes, a semantic label map of the ego road and lane markings, and a record of the other
       annotations (custom modality ``zod_annotations``).
     """
@@ -118,7 +113,6 @@ class ZodParser(BaseDatasetParser):
         camera_anonymization: Optional[str] = "blur",
         camera_annotation_maps: bool = True,
         include_annotation_record: bool = True,
-        include_radar: bool = True,
         include_vehicle_data: bool = True,
     ) -> None:
         """Initializes the :class:`ZodParser`.
@@ -139,7 +133,6 @@ class ZodParser(BaseDatasetParser):
             ``'path'``.
         :param include_annotation_record: Writes the other annotations of the keyframe as the custom modality
             ``zod_annotations``.
-        :param include_radar: Converts the front radar (Sequences and Drives).
         :param include_vehicle_data: Converts the OxTS GNSS/IMU (``oxts.hdf5``) and the vehicle signals
             (``vehicle_data.hdf5``) where present; needs h5py (``pip install py123d[zod]``).
         """
@@ -160,7 +153,6 @@ class ZodParser(BaseDatasetParser):
             camera_anonymization=camera_anonymization,
             camera_annotation_maps=camera_annotation_maps,
             include_annotation_record=include_annotation_record,
-            include_radar=include_radar,
             include_vehicle_data=include_vehicle_data,
         )
         self._log_entries: List[ZodLogEntry] = self._collect_log_entries()
@@ -223,7 +215,6 @@ class ZodLogOptions:
     camera_anonymization: Optional[str] = "blur"
     camera_annotation_maps: bool = True
     include_annotation_record: bool = True
-    include_radar: bool = True
     include_vehicle_data: bool = True
 
 
@@ -257,7 +248,7 @@ class ZodLogParser(BaseLogParser):
         """Inherited, see superclass.
 
         One row per lidar sweep, at the time to which its points are compensated: the ego state, the sweep, and of
-        every other stream (camera, radar, OxTS, vehicle signals) the sample nearest to the row within half the
+        every other stream (camera, OxTS, vehicle signals) the sample nearest to the row within half the
         stream's period, each sample in at most one row. The keyframe row also carries the boxes, the annotation map
         and the annotation record. ``async_conversion=true`` keeps every sample of every stream instead.
         """
@@ -367,10 +358,6 @@ class _ZodLogData:
         cameras = self._cameras()
         if cameras:
             streams["camera"] = _stream(cameras)
-        if self._options.include_radar:
-            radars = self._radars()
-            if radars:
-                streams["radar"] = _stream(radars)
         if self._options.include_vehicle_data:
             for name, samples in self._vehicle_streams().items():
                 if samples:
@@ -397,32 +384,6 @@ class _ZodLogData:
                 )
             )
         return cameras
-
-    def _radars(self) -> List[ParsedRadar]:
-        from py123d.parser.zod.zod_sensor_io import zod_radar_scan_times_us
-
-        radar_metadata = zod_radar_metadata(self.calibration)
-        if radar_metadata is None:
-            return []
-        merged_metadata = RadarMergedMetadata({ZOD_RADAR_ID: radar_metadata})
-        radars = []
-        for radar_path in self._entry.radar_paths:
-            if not (self._root / radar_path).exists():
-                continue
-            for scan_index, time_us in sorted(zod_radar_scan_times_us(self._root / radar_path).items()):
-                if not self._within_ego_motion(time_us):
-                    continue
-                radars.append(
-                    ParsedRadar(
-                        metadata=merged_metadata,
-                        timestamp=Timestamp.from_us(time_us),
-                        dataset_root=self._root,
-                        relative_path=radar_path,
-                        iteration=scan_index,
-                        load_kwargs={"scan_index": scan_index, "calibration_path": self._entry.calibration_path},
-                    )
-                )
-        return sorted(radars, key=lambda radar: radar.timestamp.time_us)
 
     def _vehicle_streams(self) -> Dict[str, List[BaseModality]]:
         streams: Dict[str, List[BaseModality]] = {}
@@ -574,7 +535,6 @@ def zod_log_entry_from_info(info: Dict, subset: str, split: str) -> ZodLogEntry:
         frames = (info.get("camera_frames") or {}).get(f"front_{anonymization}") or []
         camera_dir = Path(frames[0]["filepath"]).parent if frames else entry_dir / f"camera_front_{anonymization}"
         camera_dirs.append((anonymization, str(camera_dir)))
-    radar_paths = [str(frame["filepath"]) for frame in ((info.get("radar_frames") or {}).get("front") or [])]
     annotations = info.get("annotations") or {}
     return ZodLogEntry(
         subset=subset,
@@ -589,5 +549,4 @@ def zod_log_entry_from_info(info: Dict, subset: str, split: str) -> ZodLogEntry:
         vehicle_data_path=info.get("vehicle_data_path"),
         annotation_paths=tuple(sorted((project, str(value["filepath"])) for project, value in annotations.items())),
         camera_dirs=tuple(camera_dirs),
-        radar_paths=tuple(radar_paths),
     )

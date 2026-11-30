@@ -6,16 +6,13 @@ import pytest
 
 from py123d.datatypes import BoxDetectionsSE3, Camera, CustomModality, EgoStateSE3, Gnss, Imu
 from py123d.datatypes.sensors.lidar import LidarID
-from py123d.datatypes.sensors.radar import RadarFeature, RadarID
-from py123d.parser.base_dataset_parser import ParsedCamera, ParsedLidar, ParsedRadar
+from py123d.parser.base_dataset_parser import ParsedCamera, ParsedLidar
 from py123d.parser.zod.utils.zod_utils import nearest_assignment
 from py123d.parser.zod.zod_parser import ZodParser
-from py123d.parser.zod.zod_sensor_io import load_zod_radar_point_cloud_data_from_path
 
 from .zod_fixtures import (
     CAMERA_TO_EGO,
     KEYFRAME_OFFSET_US,
-    RADAR_PERIOD_US,
     SCAN_PERIOD_US,
     T0_US,
     constant_velocity_pose,
@@ -81,7 +78,7 @@ def test_sync_rows_take_the_nearest_sample_of_every_stream(tmp_path: Path):
         row_time = next(r.timestamp.time_us for r in rows if camera in r.modalities)
         assert abs(camera.timestamp.time_us - row_time) <= 50_000
     keys = Counter(m.metadata.modality_key for row in rows for m in row.modalities)
-    assert keys["radar.radar_merged"] == 9 and keys["imu.oxts"] == 9
+    assert keys["imu.oxts"] == 9
     assert keys["custom.zod_annotations"] == 1 and keys["camera_semantic.kbcam_f0"] == 0  # no ego road / lanes
 
 
@@ -95,7 +92,6 @@ def test_async_iteration_keeps_every_sample_in_time_order(tmp_path: Path):
         assert times == sorted(times), key
     assert len(by_key["lidar.lidar_merged"]) == 9 and len(by_key["ego_state_se3"]) == 9
     assert len(by_key["camera.kbcam_f0"]) == 10  # all images (10.1 Hz over 1 s)
-    assert len(by_key["radar.radar_merged"]) == 16
     # The samples within the ego poses (scans 0 to 8, 0.889 s) and 0.1 s around them: 100 Hz OxTS, 50 Hz signals,
     # the one satellite fix in the span (once, its time stamp is repeated in the file).
     assert len(by_key["imu.oxts"]) == len(by_key["gnss.oxts"]) == 109
@@ -116,22 +112,6 @@ def test_the_camera_pose_is_the_ego_pose_at_the_image_time_with_the_extrinsic(tm
     assert "camera_front_dnat" in str(dnat[0].relative_path)
     (no_camera_parser,) = _sequence_parser(tmp_path / "none", camera_anonymization=None).get_log_parsers()
     assert not [m for m in no_camera_parser.iter_modalities_async() if isinstance(m, ParsedCamera)]
-
-
-def test_radar_scans_are_converted_from_spherical_coordinates_into_the_reference_frame(tmp_path: Path):
-    (log_parser,) = _sequence_parser(tmp_path).get_log_parsers()
-    radars = [m for m in log_parser.iter_modalities_async() if isinstance(m, ParsedRadar)]
-    assert [r.timestamp.time_us for r in radars] == [T0_US + k * RADAR_PERIOD_US for k in range(16)]
-    radar = radars[2]
-    xyz, features = load_zod_radar_point_cloud_data_from_path(
-        tmp_path / radar._relative_path, tmp_path, radar.load_kwargs
-    )
-    # 10 m straight ahead and 20 m to the left of the radar, which is 3.7 m ahead of the rear axle and 0.5 m up.
-    assert xyz == pytest.approx(np.array([[13.7, 0.0, 0.5], [3.7, 20.0, 0.5]]), abs=1e-5)
-    assert features[RadarFeature.TIMESTAMPS.serialize()].tolist() == [T0_US + 2 * RADAR_PERIOD_US] * 2
-    assert features[RadarFeature.RADIAL_VELOCITY.serialize()].tolist() == [-1.5, 0.5]
-    assert features[RadarFeature.IDS.serialize()].tolist() == [int(RadarID.RADAR_FRONT)] * 2
-    assert set(radar.metadata.keys()) == {RadarID.RADAR_FRONT}
 
 
 def test_oxts_and_vehicle_data(tmp_path: Path):
@@ -158,8 +138,8 @@ def test_oxts_and_vehicle_data(tmp_path: Path):
     assert controls.timestamp.time_us == T0_US - 100_000
 
 
-def test_options_turn_off_the_radar_and_the_vehicle_data(tmp_path: Path):
-    (log_parser,) = _sequence_parser(tmp_path, include_radar=False, include_vehicle_data=False).get_log_parsers()
+def test_an_option_turns_off_the_vehicle_data(tmp_path: Path):
+    (log_parser,) = _sequence_parser(tmp_path, include_vehicle_data=False).get_log_parsers()
     keys = {m.metadata.modality_key for m in log_parser.iter_modalities_async()}
     assert keys == {
         "ego_state_se3",

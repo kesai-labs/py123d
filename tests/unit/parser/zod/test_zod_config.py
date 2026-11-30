@@ -27,7 +27,7 @@ def test_the_zod_configs_select_the_subset_version_and_the_kedec_codec(dataset, 
     assert parser.camera_anonymization == "blur" and not parser.include_scans_after_keyframe
     lwc = hydra.utils.instantiate(cfg.dataset.log_writer_config)
     assert lwc.lidar_store_option == "binary" and lwc.lidar_codec == "kedec"
-    assert lwc.radar_codec == "kedec" and lwc.camera_store_option == "av1"
+    assert lwc.camera_store_option == "av1"
     assert not lwc.infer_ego_dynamics and not lwc.infer_box_dynamics
     assert cfg.dataset.log_writer.sync_config.reference_column == "lidar.lidar_merged.timestamp_us"
 

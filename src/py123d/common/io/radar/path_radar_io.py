@@ -62,12 +62,6 @@ def load_radar_point_cloud_data_from_path(
 
         radar_pcs_dict = load_kitscenes_radar_point_cloud_data_from_path(full_radar_path)
 
-    elif dataset == "zod":
-        from py123d.parser.zod.zod_sensor_io import load_zod_radar_point_cloud_data_from_path
-
-        # One file holds all scans of a sequence; load_kwargs selects the scan and the calibration file.
-        radar_pcs_dict = load_zod_radar_point_cloud_data_from_path(full_radar_path, sensor_root, load_kwargs)
-
     else:
         raise NotImplementedError(f"Loading Radar data for dataset {dataset} is not implemented.")
 

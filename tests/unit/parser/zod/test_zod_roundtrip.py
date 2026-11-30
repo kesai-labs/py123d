@@ -1,9 +1,8 @@
-"""A synthetic ZOD sequence written with the Arrow log writer (kedec lidar and radar, JPEG camera, PNG label map) and
+"""A synthetic ZOD sequence written with the Arrow log writer (kedec lidar, JPEG camera, PNG label map) and
 read back through the scene API, in sync and async mode."""
 
 from pathlib import Path
 
-import numpy as np
 import pytest
 
 from py123d.api.scene.arrow.arrow_log_writer import ArrowLogWriter, SyncConfig
@@ -11,7 +10,6 @@ from py123d.api.scene.arrow.arrow_scene_api import ArrowSceneAPI
 from py123d.api.scene.arrow.utils.log_writer_config import LogWriterConfig
 from py123d.datatypes import CameraID, KannalaBrandtCameraMetadata, LidarID
 from py123d.datatypes.modalities.base_modality import ModalityType
-from py123d.datatypes.sensors.radar import RadarID
 from py123d.parser.camera_segmentation_registry import ZodCameraSegmentationLabel
 from py123d.parser.zod.zod_parser import ZodParser
 
@@ -38,8 +36,6 @@ def _convert(tmp_path: Path, async_conversion: bool) -> ArrowSceneAPI:
         camera_store_option="jpeg_binary",
         lidar_store_option="binary",
         lidar_codec="kedec",
-        radar_store_option="binary",
-        radar_codec="kedec",
     )
     writer = ArrowLogWriter(
         config,
@@ -80,12 +76,9 @@ def test_a_sequence_roundtrips_through_the_log_writer(tmp_path: Path, async_conv
     assert label_map.image[35, 20] == int(ZodCameraSegmentationLabel.EGO_ROAD)
 
     # All samples are stored in async mode (the scene's timestamp queries cover its iteration window only).
-    assert scene._modality_table("radar.radar_merged").num_rows == (16 if async_conversion else 9)
     assert scene._modality_table("imu.oxts").num_rows == (109 if async_conversion else 9)
     assert scene._modality_table("camera.kbcam_f0").num_rows == (10 if async_conversion else 9)
-    radar_timestamps = scene.get_all_modality_timestamps(ModalityType.RADAR, RadarID.RADAR_MERGED)
-    radar = scene.get_modality_at_timestamp(radar_timestamps[2], ModalityType.RADAR, RadarID.RADAR_MERGED)
-    assert np.sort(radar.point_cloud_3d[:, 0]) == pytest.approx([3.7, 13.7], abs=0.03)
+    assert not any(path.name.startswith("radar") for path in scene._log_dir.iterdir())
 
     record = scene.get_custom_modality_at_iteration(4, "zod_annotations")
     assert record["objects_2d"][0]["uuid"] == "uuid-1" and record["metadata"]["country_code"] == "SE"

@@ -15,7 +15,6 @@ from scipy.spatial.transform import Rotation
 from py123d.datatypes.sensors.kannala_brandt_camera import KannalaBrandtCameraMetadata, KannalaBrandtDistortion
 from py123d.datatypes.sensors.lidar import LidarMergedMetadata, LidarMetadata
 from py123d.datatypes.sensors.pinhole_camera import PinholeIntrinsics
-from py123d.datatypes.sensors.radar import RadarMetadata
 from py123d.datatypes.vehicle_state.dynamic_state import DynamicStateSE3
 from py123d.geometry import BoundingBoxSE3Index, PoseSE3, Vector3D
 from py123d.geometry.transform import rel_to_abs_se3_array
@@ -28,8 +27,6 @@ from py123d.parser.zod.utils.zod_constants import (
     ZOD_LIDAR_DIODE_RANGES,
     ZOD_MAX_BOX_RANGE_M,
     ZOD_MAX_POSE_EXTRAPOLATION_US,
-    ZOD_RADAR_ID,
-    ZOD_RADAR_NAME,
 )
 
 logger = logging.getLogger(__name__)
@@ -102,39 +99,12 @@ def zod_camera_metadata(calibration: Dict[str, Any], camera_name: str) -> Kannal
     )
 
 
-def zod_radar_metadata(calibration: Dict[str, Any]) -> Optional[RadarMetadata]:
-    """The metadata of the front radar from a ``calibration.json`` dictionary, None if it has no radar extrinsics
-    (ZOD Frames). ``FC.radar_extrinsics`` is the radar pose in the reference frame (devkit
-    ``zod/data_classes/calibration.py``)."""
-    radar_extrinsics = calibration["FC"].get("radar_extrinsics")
-    if radar_extrinsics is None:
-        return None
-    return RadarMetadata(
-        radar_name=ZOD_RADAR_NAME,
-        radar_id=ZOD_RADAR_ID,
-        radar_to_imu_se3=PoseSE3.from_transformation_matrix(np.asarray(radar_extrinsics, dtype=np.float64)),
-    )
-
-
-def epoch_to_us(values: npt.NDArray) -> npt.NDArray[np.int64]:
-    """Epoch times in seconds, microseconds or nanoseconds to microseconds, by their magnitude (times since 2001)."""
-    values = np.asarray(values)
-    if values.size == 0:
-        return values.astype(np.int64)
-    magnitude = float(np.nanmax(np.abs(values)))
-    if magnitude > 1e17:  # nanoseconds
-        return (values.astype(np.int64) + 500) // 1000
-    if magnitude > 1e14:  # microseconds
-        return values.astype(np.int64)
-    return np.round(values.astype(np.float64) * 1e6).astype(np.int64)  # seconds
-
-
 def nearest_assignment(
     row_times_us: npt.NDArray[np.int64], sample_times_us: npt.NDArray[np.int64], tolerance_us: int
 ) -> Dict[int, int]:
     """Assigns to each row the nearest sample within ``tolerance_us``, each sample to at most one row.
 
-    Used to place asynchronous streams (camera, radar, vehicle signals) into the rows of a synchronized log.
+    Used to place asynchronous streams (camera, OxTS, vehicle signals) into the rows of a synchronized log.
 
     :return: Mapping of row index to sample index.
     """

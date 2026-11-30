@@ -26,8 +26,7 @@ parser:
   # The other annotations of the keyframe (2D boxes, traffic signs, road condition, polylines, metadata.json) as the
   # custom modality "zod_annotations".
   include_annotation_record: true
-  # Front radar (Sequences and Drives), OxTS GNSS/IMU and vehicle signals (needs h5py: pip install py123d[zod]).
-  include_radar: true
+  # OxTS GNSS/IMU and vehicle signals, where present (needs h5py: pip install py123d[zod]).
   include_vehicle_data: true
 
 log_writer_config:
@@ -37,8 +36,8 @@ log_writer_config:
   force_log_conversion: ${force_log_conversion}
   force_map_conversion: ${force_map_conversion}
   async_conversion: ${async_conversion}
-  # Sync (default): one row per lidar sweep with the nearest image, radar scan and vehicle sample. async_conversion=true
-  # keeps every image (10 Hz), radar scan and OxTS/vehicle sample at its own rate.
+  # Sync (default): one row per lidar sweep with the nearest image and OxTS/vehicle sample. async_conversion=true keeps
+  # every image (10 Hz) and OxTS/vehicle sample at its own rate.
 
   # The original JPEGs are stored in the log (codec=kedec: AV1 video); the annotation maps as lossless PNG.
   camera_store_option: "jpeg_binary" # "jpeg_binary", "png_binary", "av1" ("path" with camera_annotation_maps=false)
@@ -46,8 +45,6 @@ log_writer_config:
   # codec=kedec stores the compensated sweeps in the log.
   lidar_store_option: "path" #  "path", "binary"
   lidar_codec: null # None or "laz", "draco", "ipc_zstd", "ipc_lz4", "ipc", "kedec"
-  radar_store_option: "path" # "path", "binary"
-  radar_codec: null
 
   # The parser derives the ego dynamics from the ego poses of the whole sequence and the boxes exist at the keyframe only
   # (no tracks across sweeps), so nothing is inferred by the writer.
