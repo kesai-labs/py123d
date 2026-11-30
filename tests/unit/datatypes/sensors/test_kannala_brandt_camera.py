@@ -85,15 +85,6 @@ def test_points_on_the_axis_and_behind_the_camera():
     assert np.all(np.isfinite(pixels))
 
 
-def test_unprojection_inverts_the_projection():
-    camera = _zod_camera()
-    points = _rays(max_angle_deg=80.0)
-    pixels, _, _ = camera.project_to_image(points)
-    rays = camera.unproject_to_rays(pixels)
-    assert np.linalg.norm(rays, axis=1) == pytest.approx(1.0)
-    assert rays == pytest.approx(points / np.linalg.norm(points, axis=1, keepdims=True), abs=1e-9)
-
-
 def test_the_field_of_view_matches_the_zod_calibration():
     camera = _zod_camera()
     # calibration.json of 009158: "field_of_view": [121.16, 67.29]

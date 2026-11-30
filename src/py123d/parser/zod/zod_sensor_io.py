@@ -43,11 +43,12 @@ def load_zod_point_cloud_data_from_path(
     frame (the 123D IMU frame, ISO 8855 at the rear axle) at ``target_timestamp_us`` (see
     :func:`~py123d.parser.zod.utils.zod_utils.motion_compensate_points`).
 
-    :param npy_path: Absolute path to ``single_frames/<id>/lidar_velodyne/<id>_<vehicle>_<time>.npy``.
+    The points that hit the ego vehicle are removed as the devkit's ``LidarData.from_npy`` does by default.
+
+    :param npy_path: Absolute path to ``<entry folder>/lidar_velodyne/<id>_<vehicle>_<time>.npy``.
     :param sensor_root: The ZOD data root, against which the paths in ``load_kwargs`` are resolved.
     :param load_kwargs: ``target_timestamp_us`` (time of the compensated sweep, epoch microseconds),
-        ``ego_motion_path`` and ``calibration_path`` (relative to ``sensor_root``) and ``remove_ego_returns``
-        (drop the points inside the devkit's ego-returns box, as ``LidarData.from_npy`` does by default).
+        ``ego_motion_path`` and ``calibration_path`` (relative to ``sensor_root``).
     :return: (N, 3) float32 points in the reference frame and the features ``ids`` (lidar id per point),
         ``channel`` (diode index within its lidar), ``intensity`` and ``timestamps`` (epoch microseconds).
     """
@@ -56,10 +57,8 @@ def load_zod_point_cloud_data_from_path(
     sensor_root = Path(sensor_root)
     scan = np.load(npy_path)
 
-    if load_kwargs.get("remove_ego_returns", True):
-        xyz_lidar = np.stack([scan["x"], scan["y"], scan["z"]], axis=-1)
-        is_ego_return = np.all((xyz_lidar > ZOD_EGO_RETURNS_BOX[0]) & (xyz_lidar < ZOD_EGO_RETURNS_BOX[1]), axis=-1)
-        scan = scan[~is_ego_return]
+    xyz_lidar = np.stack([scan["x"], scan["y"], scan["z"]], axis=-1)
+    scan = scan[~np.all((xyz_lidar > ZOD_EGO_RETURNS_BOX[0]) & (xyz_lidar < ZOD_EGO_RETURNS_BOX[1]), axis=-1)]
 
     point_timestamps_us = zod_scan_time_us(npy_path) + scan["timestamp"].astype(np.int64)
     points_ego = motion_compensate_points(

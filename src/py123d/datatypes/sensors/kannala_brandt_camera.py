@@ -241,25 +241,6 @@ class KannalaBrandtCameraMetadata(BaseCameraMetadata):
     def _coefficients(self) -> npt.NDArray[np.float64]:
         return self._distortion.array if self._distortion is not None else np.zeros(4, dtype=np.float64)
 
-    def distort_angle(self, theta: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
-        """The distorted angle ``theta_d = theta (1 + k1 theta^2 + k2 theta^4 + k3 theta^6 + k4 theta^8)``."""
-        k1, k2, k3, k4 = self._coefficients
-        theta2 = theta * theta
-        return theta * (1.0 + theta2 * (k1 + theta2 * (k2 + theta2 * (k3 + theta2 * k4))))
-
-    def undistort_angle(self, theta_d: npt.NDArray[np.float64], iterations: int = 20) -> npt.NDArray[np.float64]:
-        """The angle from the optical axis whose distorted angle is ``theta_d``, by Newton's method (as
-        ``cv2.fisheye.undistortPoints``)."""
-        k1, k2, k3, k4 = self._coefficients
-        theta_d = np.asarray(theta_d, dtype=np.float64)
-        theta = theta_d.copy()
-        for _ in range(iterations):
-            theta2 = theta * theta
-            value = theta * (1.0 + theta2 * (k1 + theta2 * (k2 + theta2 * (k3 + theta2 * k4)))) - theta_d
-            derivative = 1.0 + theta2 * (3.0 * k1 + theta2 * (5.0 * k2 + theta2 * (7.0 * k3 + theta2 * 9.0 * k4)))
-            theta = theta - value / derivative
-        return theta
-
     def project_to_image(
         self,
         points_cam: npt.NDArray[np.float64],
@@ -274,9 +255,12 @@ class KannalaBrandtCameraMetadata(BaseCameraMetadata):
         if self._intrinsics is None:
             raise ValueError("Cannot project: Kannala-Brandt intrinsics not set.")
 
+        k1, k2, k3, k4 = self._coefficients
         x, y, z = points_cam[:, 0], points_cam[:, 1], points_cam[:, 2]
         r_xy = np.sqrt(x * x + y * y)
-        theta_d = self.distort_angle(np.arctan2(r_xy, z))
+        theta = np.arctan2(r_xy, z)
+        theta2 = theta * theta
+        theta_d = theta * (1.0 + theta2 * (k1 + theta2 * (k2 + theta2 * (k3 + theta2 * k4))))
         # theta_d / r tends to 1 / z on the optical axis.
         with np.errstate(divide="ignore", invalid="ignore"):
             scale = np.where(r_xy > 1e-12, theta_d / r_xy, 1.0 / np.where(np.abs(z) > 1e-12, z, 1.0))
@@ -287,41 +271,32 @@ class KannalaBrandtCameraMetadata(BaseCameraMetadata):
         in_fov_mask = self._compute_in_fov_mask(pixel_coords, depth)
         return pixel_coords, in_fov_mask, depth
 
-    def unproject_to_rays(self, pixel_coords: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
-        """Unit rays in the camera frame of pixel coordinates, the inverse of :meth:`project_to_image`.
-
-        :param pixel_coords: (N, 2) array of (u, v) pixel coordinates.
-        :return: (N, 3) array of unit direction vectors.
-        :raises ValueError: If the intrinsics are not set.
-        """
-        if self._intrinsics is None:
-            raise ValueError("Cannot unproject: Kannala-Brandt intrinsics not set.")
-        mx = (pixel_coords[:, 0] - self._intrinsics.cx) / self._intrinsics.fx
-        my = (pixel_coords[:, 1] - self._intrinsics.cy) / self._intrinsics.fy
-        theta_d = np.sqrt(mx * mx + my * my)
-        theta = self.undistort_angle(theta_d)
-        with np.errstate(divide="ignore", invalid="ignore"):
-            scale = np.where(theta_d > 1e-12, np.sin(theta) / theta_d, 1.0)
-        return np.column_stack([mx * scale, my * scale, np.cos(theta)])
-
-    def _angle_at(self, u: float, v: float) -> float:
-        ray = self.unproject_to_rays(np.array([[u, v]], dtype=np.float64))[0]
-        return float(np.arctan2(np.hypot(ray[0], ray[1]), ray[2]))
+    def _undistort_angle(self, theta_d: float, iterations: int = 20) -> float:
+        """The angle from the optical axis whose distorted angle is ``theta_d`` (pixel distance over focal length), by
+        Newton's method as ``cv2.fisheye.undistortPoints``."""
+        k1, k2, k3, k4 = self._coefficients
+        theta = theta_d
+        for _ in range(iterations):
+            theta2 = theta * theta
+            value = theta * (1.0 + theta2 * (k1 + theta2 * (k2 + theta2 * (k3 + theta2 * k4)))) - theta_d
+            derivative = 1.0 + theta2 * (3.0 * k1 + theta2 * (5.0 * k2 + theta2 * (7.0 * k3 + theta2 * 9.0 * k4)))
+            theta = theta - value / derivative
+        return float(theta)
 
     @property
     def fov_x(self) -> Optional[float]:
-        """The horizontal field of view in radians (angle between the left and right image edges through the
-        principal point), if the intrinsics are available."""
+        """The horizontal field of view in radians (from the left to the right image edge through the principal point),
+        if the intrinsics are available."""
         if self._intrinsics is None:
             return None
-        cy = self._intrinsics.cy
-        return self._angle_at(0.0, cy) + self._angle_at(self._width - 1.0, cy)
+        cx, fx = self._intrinsics.cx, self._intrinsics.fx
+        return self._undistort_angle(cx / fx) + self._undistort_angle((self._width - 1 - cx) / fx)
 
     @property
     def fov_y(self) -> Optional[float]:
-        """The vertical field of view in radians (angle between the top and bottom image edges through the
-        principal point), if the intrinsics are available."""
+        """The vertical field of view in radians (from the top to the bottom image edge through the principal point),
+        if the intrinsics are available."""
         if self._intrinsics is None:
             return None
-        cx = self._intrinsics.cx
-        return self._angle_at(cx, 0.0) + self._angle_at(cx, self._height - 1.0)
+        cy, fy = self._intrinsics.cy, self._intrinsics.fy
+        return self._undistort_angle(cy / fy) + self._undistort_angle((self._height - 1 - cy) / fy)

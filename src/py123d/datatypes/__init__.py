@@ -53,6 +53,7 @@ from py123d.datatypes.metadata import (
 # LogMetadata imported after all deps to avoid circular import
 # (log_metadata -> custom_modality -> metadata.base_metadata -> metadata/__init__ cycle)
 from py123d.datatypes.metadata.log_metadata import LogMetadata
+from py123d.datatypes.route import RoutePosition
 from py123d.datatypes.modalities import (
     BaseModality,
     BaseModalityMetadata,
@@ -60,10 +61,7 @@ from py123d.datatypes.modalities import (
     get_modality_id_from_key,
     get_modality_key,
 )
-from py123d.datatypes.route import RoutePosition
 from py123d.datatypes.sensors import (
-    Barometer,
-    BarometerMetadata,
     BaseCameraMetadata,
     Camera,
     CameraChannelType,
@@ -79,6 +77,8 @@ from py123d.datatypes.sensors import (
     FisheyeMEIDistortionIndex,
     FisheyeMEIProjection,
     FisheyeMEIProjectionIndex,
+    Barometer,
+    BarometerMetadata,
     FThetaCameraMetadata,
     FThetaIntrinsics,
     FThetaIntrinsicsIndex,
@@ -95,8 +95,6 @@ from py123d.datatypes.sensors import (
     LidarMergedMetadata,
     LidarMetadata,
     LidarSegmentationLabel,
-    Magnetometer,
-    MagnetometerMetadata,
     PinholeCameraMetadata,
     PinholeDistortion,
     PinholeDistortionIndex,
@@ -105,6 +103,8 @@ from py123d.datatypes.sensors import (
     Radar,
     RadarFeature,
     RadarID,
+    Magnetometer,
+    MagnetometerMetadata,
     RadarMergedMetadata,
     RadarMetadata,
     SegmentationCameraMetadata,

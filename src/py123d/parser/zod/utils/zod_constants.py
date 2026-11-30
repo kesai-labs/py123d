@@ -14,7 +14,7 @@ Conventions (ZOD devkit ``zod`` 0.8.0, paper arXiv:2305.02008):
   ``Lidar.VELODYNE`` frame (``zod/anno/object.py``), for the keyframe.
 """
 
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Tuple
 
 import numpy as np
 
@@ -27,35 +27,25 @@ from py123d.parser.registry import ZodBoxDetectionLabel
 
 ZOD_DATASET_NAME = "zod"
 
-# The three subsets of ZOD. The devkit reads Sequences and Drives with the same class (``ZodSequence``): drives are
-# longer sequences (zod/zod_drives.py).
-ZOD_FRAMES, ZOD_SEQUENCES, ZOD_DRIVES = "frames", "sequences", "drives"
-ZOD_SUBSETS: Tuple[str, ...] = (ZOD_FRAMES, ZOD_SEQUENCES, ZOD_DRIVES)
-
-# 123D split name -> (subset, key in ``trainval-<subset>-<version>.json``). Entries listed under "blacklisted" are never
-# converted. The split names differ per subset because the ids of frames, sequences and drives overlap.
-ZOD_SPLIT_SUBSETS: Dict[str, Tuple[str, str]] = {
-    "zod_train": (ZOD_FRAMES, "train"),
-    "zod_val": (ZOD_FRAMES, "val"),
-    "zod-sequences_train": (ZOD_SEQUENCES, "train"),
-    "zod-sequences_val": (ZOD_SEQUENCES, "val"),
-    "zod-drives_train": (ZOD_DRIVES, "train"),
-    "zod-drives_val": (ZOD_DRIVES, "val"),
+# 123D split name -> (subset, version, key in ``trainval-<subset>-<version>.json``, zod/constants.py TRAINVAL_FILES).
+# Entries listed under "blacklisted" are never converted. The ids of frames, sequences and drives overlap.
+ZOD_SPLITS: Dict[str, Tuple[str, str, str]] = {
+    f"{prefix}_{key}": (subset, version, key)
+    for subset, base in (("frames", "zod"), ("sequences", "zod-sequences"), ("drives", "zod-drives"))
+    for version, prefix in (("full", base), ("mini", f"{base}-mini"))
+    for key in ("train", "val")
 }
-ZOD_SPLITS: List[str] = list(ZOD_SPLIT_SUBSETS)
-ZOD_BLACKLISTED_KEY = "blacklisted"
+ZOD_TRAINVAL_FILE = "trainval-{subset}-{version}.json"
 
-ZOD_VERSIONS: Tuple[str, ...] = ("full", "mini")
-ZOD_TRAINVAL_FILE = "trainval-{subset}-{version}.json"  # zod/constants.py TRAINVAL_FILES
-
-ZOD_LIDAR_NAME = "velodyne"
-
-# Front camera: Kannala-Brandt model (calibration "camera_type": "kannala"), anonymized by blurring ("blur") or by
-# deep-fake replacement of faces and plates ("dnat"), in the folder camera_front_<anonymization>.
-ZOD_CAMERA_ANONYMIZATIONS: Tuple[str, ...] = ("blur", "dnat")
+# Front camera: Kannala-Brandt model (calibration "camera_type": "kannala"), the blurred images (the devkit default).
 ZOD_CAMERA_ID = CameraID.KBCAM_F0
+ZOD_CAMERA_DIR = "camera_front_blur"
+# In sync mode, a row takes of every other stream (camera, OxTS, vehicle data) the sample nearest to it within 50 ms:
+# half a camera period (10.1 Hz) and less than half a lidar period (about 9 Hz), so a sample is in at most one row.
+ZOD_SYNC_MAX_OFFSET_US = 50_000
 
-# Custom modalities: the annotations of the keyframe without a 123D modality, and the vehicle (CAN) signals.
+# Custom modalities: the annotations of the keyframe without a 123D modality, the vehicle signals (vehicle_data.hdf5 of
+# Sequences and Drives).
 ZOD_ANNOTATIONS_MODALITY_ID = "zod_annotations"
 ZOD_VEHICLE_CONTROLS_MODALITY_ID = "zod_vehicle_controls"
 ZOD_VEHICLE_STATE_MODALITY_ID = "zod_vehicle_state"
@@ -69,31 +59,20 @@ ZOD_LIDAR_DIODE_RANGES: List[Tuple[LidarID, str, int, int]] = [
     (LidarID.LIDAR_SIDE_LEFT, "vlp16_left", 145, 160),
 ]
 
-# Points inside this box (in the VLS-128 frame: x right, y forward, z up) are returns from the ego vehicle. The devkit
-# removes them by default (``zod/data_classes/sensor.py``, ``EGO_RETURNS_BOX``).
+# Points inside this box (in the VLS-128 frame: x right, y forward, z up) are returns from the ego vehicle, removed as
+# the devkit does by default (``zod/data_classes/sensor.py``, ``EGO_RETURNS_BOX``).
 ZOD_EGO_RETURNS_BOX = np.array([[-1.5, -3.0, -1.5], [1.5, 3.0, 0.5]], dtype=np.float64)
 
-# The ego poses of a frame start at its first scan time, while the points of that scan start about 58 ms earlier.
-# Poses are extrapolated with the motion of the nearest pose interval for at most this long.
+# The ego poses start at the first scan time, while the points of that scan start about 58 ms earlier. Poses are
+# extrapolated with the motion of the nearest pose interval for at most this long.
 ZOD_MAX_POSE_EXTRAPOLATION_US = 100_000
-
-# Half window of the central differences of the ego poses that give the ego velocity, acceleration and yaw rate.
-ZOD_DYNAMICS_HALF_WINDOW_US = 100_000
-
-# The ego poses of some frames have a heading far from the direction of travel (e.g. 062592 of the mini version: about
-# 50 degrees, from a poor OxTS solution), which misplaces the sweeps. Such frames are reported with a warning when the
-# angle between the ego x axis and the velocity exceeds this at a speed above ZOD_MIN_SPEED_FOR_SIDESLIP_MPS.
-ZOD_MAX_EGO_SIDESLIP_DEG = 10.0
-ZOD_MIN_SPEED_FOR_SIDESLIP_MPS = 2.0
 
 # Boxes farther than this from the lidar are annotation errors (e.g. one pole at 1.4e16 m among the 4.6M boxes).
 ZOD_MAX_BOX_RANGE_M = 500.0
 
 # NOTE: ZOD does not publish the vehicle model or its dimensions. The values are those of a large SUV (Volvo XC90 II:
 # length 4.95 m, width 1.92 m without mirrors, height 1.78 m, wheel base 2.98 m, rear overhang about 1.0 m, wheel
-# radius about 0.37 m) and are an approximation. The lateral extent of the lidar returns from the ego vehicle
-# (+-1.05 m in the reference frame, mirrors included) agrees with this width. The IMU frame is ZOD's reference frame,
-# at the center of the rear axle.
+# radius about 0.37 m) and are an approximation. The IMU frame is ZOD's reference frame, at the center of the rear axle.
 ZOD_EGO_STATE_SE3_METADATA = EgoStateSE3Metadata(
     vehicle_name="zod_vehicle_approximation",
     width=1.92,
@@ -106,13 +85,12 @@ ZOD_EGO_STATE_SE3_METADATA = EgoStateSE3Metadata(
 
 ZOD_BOX_DETECTIONS_SE3_METADATA = BoxDetectionsSE3Metadata(box_detection_label_class=ZodBoxDetectionLabel)
 
-# (class, type) of ``object_detection.json`` -> label. A type of None is an object of a typed class marked unclear.
-ZOD_BOX_DETECTION_LABELS: Dict[Tuple[str, Optional[str]], ZodBoxDetectionLabel] = {
-    ("Animal", None): ZodBoxDetectionLabel.ANIMAL,
+# (class, type) of the 3D boxes in ``object_detection.json`` (all 100k frames) -> label. A type of None is an object of
+# a typed class marked unclear. Other combinations are labeled INCONCLUSIVE.
+ZOD_BOX_DETECTION_LABELS: Dict[Tuple[str, object], ZodBoxDetectionLabel] = {
     ("Animal", "Animal"): ZodBoxDetectionLabel.ANIMAL,
     ("DynamicBarrier", None): ZodBoxDetectionLabel.DYNAMIC_BARRIER,
     ("Inconclusive", None): ZodBoxDetectionLabel.INCONCLUSIVE,
-    ("Pedestrian", None): ZodBoxDetectionLabel.PEDESTRIAN,
     ("Pedestrian", "Pedestrian"): ZodBoxDetectionLabel.PEDESTRIAN,
     ("PoleObject", "Inconclusive"): ZodBoxDetectionLabel.POLE_OBJECT_INCONCLUSIVE,
     ("PoleObject", "LampPole"): ZodBoxDetectionLabel.POLE_OBJECT_LAMP_POLE,
@@ -149,19 +127,4 @@ ZOD_BOX_DETECTION_LABELS: Dict[Tuple[str, Optional[str]], ZodBoxDetectionLabel] 
     ("VulnerableVehicle", "Stroller"): ZodBoxDetectionLabel.VULNERABLE_VEHICLE_STROLLER,
     ("VulnerableVehicle", "Wheelchair"): ZodBoxDetectionLabel.VULNERABLE_VEHICLE_WHEELCHAIR,
     ("VulnerableVehicle", None): ZodBoxDetectionLabel.VULNERABLE_VEHICLE_UNCLEAR,
-}
-
-# A type not in the table above falls back to the label of its class.
-ZOD_BOX_DETECTION_CLASS_FALLBACK: Dict[str, ZodBoxDetectionLabel] = {
-    "Animal": ZodBoxDetectionLabel.ANIMAL,
-    "DynamicBarrier": ZodBoxDetectionLabel.DYNAMIC_BARRIER,
-    "Inconclusive": ZodBoxDetectionLabel.INCONCLUSIVE,
-    "Pedestrian": ZodBoxDetectionLabel.PEDESTRIAN,
-    "PoleObject": ZodBoxDetectionLabel.POLE_OBJECT_OTHER,
-    "TrafficBeacon": ZodBoxDetectionLabel.TRAFFIC_BEACON,
-    "TrafficGuide": ZodBoxDetectionLabel.TRAFFIC_GUIDE_OTHER,
-    "TrafficSign": ZodBoxDetectionLabel.TRAFFIC_SIGN,
-    "TrafficSignal": ZodBoxDetectionLabel.TRAFFIC_SIGNAL,
-    "Vehicle": ZodBoxDetectionLabel.VEHICLE_OTHER,
-    "VulnerableVehicle": ZodBoxDetectionLabel.VULNERABLE_VEHICLE_OTHER,
 }

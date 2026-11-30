@@ -16,16 +16,14 @@ from .zod_fixtures import (
     KEYFRAME_OFFSET_US,
     SCAN_PERIOD_US,
     T0_US,
-    write_frame,
+    write_entry,
     write_trainval,
     zod_object,
 )
 
-FULL_SCAN_INDICES = [2, 4, 6, 8, 10]
 
-
-def _polygon(object_class, ring, key="class", holes=()):
-    return {"geometry": {"type": "Polygon", "coordinates": [ring, *holes]}, "properties": {key: object_class}}
+def _polygon(object_class, ring, holes=()):
+    return {"geometry": {"type": "Polygon", "coordinates": [ring, *holes]}, "properties": {"class": object_class}}
 
 
 def test_the_label_map_draws_the_ego_road_then_the_lane_markings_and_skips_polylines():
@@ -56,7 +54,7 @@ def test_the_zod_camera_labels_map_to_default_labels():
     assert all(isinstance(label.to_default(), DefaultCameraSegmentationLabel) for label in ZodCameraSegmentationLabel)
 
 
-def _frame_rows(tmp_path: Path, with_image: bool, **parser_kwargs):
+def _keyframe_modalities(tmp_path: Path, with_image: bool):
     annotations = {
         "ego_road": [_polygon("EgoRoad_Road", [[10, 30], [80, 30], [80, 53], [10, 53]])],
         "lane_markings": [_polygon("lm_dashed", [[40, 40], [44, 40], [44, 50], [40, 50]])],
@@ -72,23 +70,28 @@ def _frame_rows(tmp_path: Path, with_image: bool, **parser_kwargs):
         zod_object("uuid-1", "Vehicle", "Car", location=[0.0, 15.0, -0.9]),
         zod_object("uuid-2", "Pedestrian", "Pedestrian"),  # 2D box only
     ]
-    info = write_frame(
-        tmp_path, "000001", FULL_SCAN_INDICES, objects=objects, with_image=with_image, annotations=annotations
-    )
-    write_trainval(tmp_path, "full", [info], [], [])
-    (log_parser,) = ZodParser(splits=["zod_train"], zod_data_root=tmp_path, **parser_kwargs).get_log_parsers()
-    return list(log_parser.iter_modalities_sync())
-
-
-def test_a_frame_with_its_image_has_the_camera_the_annotation_map_and_the_record_at_the_keyframe(tmp_path: Path):
-    rows = _frame_rows(tmp_path, with_image=True)
     keyframe_us = T0_US + 10 * SCAN_PERIOD_US + KEYFRAME_OFFSET_US
-    assert [len([m for m in row.modalities if isinstance(m, ParsedCamera)]) for row in rows] == [0, 0, 0, 0, 1]
-    keyframe = rows[-1].modalities
+    info = write_entry(
+        tmp_path,
+        "single_frames/000001",
+        "000001",
+        [2, 4, 6, 8, 10],
+        10,
+        image_times_us=[keyframe_us] if with_image else [],
+        objects=objects,
+        annotations=annotations,
+    )
+    write_trainval(tmp_path, "frames", "full", [info], [], [])
+    (log_parser,) = ZodParser(splits=["zod_train"], zod_data_root=tmp_path).get_log_parsers()
+    rows = list(log_parser.iter_modalities_sync())
+    return rows[-1].modalities, keyframe_us
+
+
+def test_a_frame_has_the_annotation_map_and_the_record_at_the_keyframe(tmp_path: Path):
+    keyframe, keyframe_us = _keyframe_modalities(tmp_path, with_image=True)
     (camera,) = [m for m in keyframe if isinstance(m, ParsedCamera)]
-    assert camera.timestamp.time_us == keyframe_us
     (label_map,) = [m for m in keyframe if isinstance(m, Camera)]
-    assert label_map.metadata.modality_key == "camera_semantic.kbcam_f0"
+    assert label_map.metadata.modality_key == "camera_semantic.kbcam_f0" and label_map.timestamp.time_us == keyframe_us
     assert label_map.image.shape == (IMAGE_HEIGHT, IMAGE_WIDTH)
     assert label_map.image[35, 20] == int(ZodCameraSegmentationLabel.EGO_ROAD)
     assert label_map.image[45, 42] == int(ZodCameraSegmentationLabel.LANE_MARKING_DASHED)
@@ -107,13 +110,6 @@ def test_a_frame_with_its_image_has_the_camera_the_annotation_map_and_the_record
 
 def test_without_images_the_annotation_map_is_still_written(tmp_path: Path):
     """The full Frames download has no images, but the annotations of all 100k frames."""
-    keyframe = _frame_rows(tmp_path, with_image=False)[-1].modalities
+    keyframe, _ = _keyframe_modalities(tmp_path, with_image=False)
     assert not [m for m in keyframe if isinstance(m, ParsedCamera)]
     assert [m.metadata.modality_key for m in keyframe if isinstance(m, Camera)] == ["camera_semantic.kbcam_f0"]
-
-
-def test_the_annotation_map_and_record_can_be_turned_off(tmp_path: Path):
-    keyframe = _frame_rows(tmp_path, with_image=True, camera_annotation_maps=False, include_annotation_record=False)[
-        -1
-    ].modalities
-    assert not [m for m in keyframe if isinstance(m, (Camera, CustomModality))]
