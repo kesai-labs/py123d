@@ -236,7 +236,12 @@ def vehicle_signal_samples(series: ZodTimeSeries, modality_id: str) -> List[Cust
 
 
 def satellite_gnss_samples(series: ZodTimeSeries) -> List[Gnss]:
-    """The consumer-grade satellite positioning of the vehicle (about 1 Hz), latitude and longitude in nanodegrees."""
+    """The consumer-grade satellite positioning of the vehicle, latitude and longitude in nanodegrees.
+
+    The position changes about once a second. ``vehicle_data.hdf5`` logs it at 12.5 Hz: some files give every sample
+    its own time stamp (a 12.5 Hz stream that repeats each fix until the next), others one time stamp per fix (kept
+    once, about 1 Hz).
+    """
     metadata = GnssMetadata(gnss_name="vehicle_satellite", gnss_id="satellite", has_solution_quality=True)
     values = series.values
     return [
