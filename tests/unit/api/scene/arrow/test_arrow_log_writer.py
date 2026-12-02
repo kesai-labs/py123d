@@ -112,15 +112,16 @@ class TestReset:
         writer = self._make_writer(tmp_path)
         log_meta = make_log_metadata()
         split_dir = tmp_path / ".incomplete" / log_meta.split
-        mkdir, raced = os.mkdir, []
+        mkdir, raced = Path.mkdir, []
 
+        # Path.mkdir, not os.mkdir: before Python 3.11 pathlib does not call os.mkdir through the os module.
         def mkdir_then_removed_by_another_worker(path, *args, **kwargs):
             mkdir(path, *args, **kwargs)
-            if Path(path) == split_dir and not raced:
+            if path == split_dir and not raced:
                 raced.append(path)
                 os.removedirs(split_dir)
 
-        monkeypatch.setattr(os, "mkdir", mkdir_then_removed_by_another_worker)
+        monkeypatch.setattr(Path, "mkdir", mkdir_then_removed_by_another_worker)
         assert writer.reset(log_meta) is True
         assert raced and (split_dir / log_meta.log_name).is_dir()
 
