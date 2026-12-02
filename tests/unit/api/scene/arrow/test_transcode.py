@@ -261,6 +261,26 @@ def test_grid_selection_keeps_the_first_image():
     np.testing.assert_array_equal(kept, np.arange(0, 20, 2))
 
 
+def test_grid_selection_keeps_an_image_for_every_grid_time_of_a_camera_half_a_frame_off_the_grid():
+    """Images at 20 Hz about 25 ms off a 100 ms grid lie, with timing jitter, just beyond half their frame period from
+    a grid time; every grid time within the images keeps one (a KE:SAI log lost up to four images per camera)."""
+    selection = GridSelection(FrameSelectionConfig(mode="grid", period_us=100_000, grid_phase_us=0))
+    jitter = np.tile([40, -40, 0, 30, -30], 40)  # us
+    ts = 1_000_000 + 25_000 + np.arange(200) * 50_000 + jitter
+    kept = ts[selection.select(Path("."), {"camera.pcam_f0": ts})["camera.pcam_f0"]]
+    grid = np.arange(1_100_000, ts[-1] + 1, 100_000)
+    nearest = np.abs(kept[:, None] - grid[None, :]).min(axis=0)
+    assert len(kept) == len(grid) and nearest.max() <= 50_000
+
+
+def test_grid_selection_keeps_no_image_of_the_other_phase_beyond_the_last_image():
+    """A grid time after the last image keeps it only within half the camera's frame period."""
+    selection = GridSelection(FrameSelectionConfig(mode="grid", period_us=100_000, grid_phase_us=0))
+    ts = 1_000_000 + 18_000 + np.arange(20) * 50_000  # images at phase 18 and 68 ms; the last, 1.968 s, at 68 ms
+    kept = selection.select(Path("."), {"camera.pcam_f0": ts})["camera.pcam_f0"]
+    np.testing.assert_array_equal(kept, np.arange(0, 20, 2))  # the grid time 2.0 s, 32 ms after it, keeps none
+
+
 def test_failure_leaves_the_target_untouched(source_log, tmp_path, monkeypatch):
     from py123d.api.scene.arrow import transcode
 
