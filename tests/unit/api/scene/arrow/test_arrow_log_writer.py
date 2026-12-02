@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pyarrow as pa
@@ -104,6 +105,24 @@ class TestReset:
         writer.close()
         assert (log_dir / "ego_state_se3.arrow").exists() and (log_dir / "sync.arrow").exists()
         assert not (tmp_path / ".incomplete").exists()
+
+    def test_reset_while_a_parallel_close_removes_the_empty_incomplete_dirs(self, tmp_path: Path, monkeypatch):
+        """Workers of a process pool share the incomplete directory: one worker's close() removes its empty parents
+        while another worker's reset() creates them (ZOD, 2 Dec 2026: 1 of 10,007 logs not converted)."""
+        writer = self._make_writer(tmp_path)
+        log_meta = make_log_metadata()
+        split_dir = tmp_path / ".incomplete" / log_meta.split
+        mkdir, raced = os.mkdir, []
+
+        def mkdir_then_removed_by_another_worker(path, *args, **kwargs):
+            mkdir(path, *args, **kwargs)
+            if Path(path) == split_dir and not raced:
+                raced.append(path)
+                os.removedirs(split_dir)
+
+        monkeypatch.setattr(os, "mkdir", mkdir_then_removed_by_another_worker)
+        assert writer.reset(log_meta) is True
+        assert raced and (split_dir / log_meta.log_name).is_dir()
 
     def test_incomplete_log_is_closed_but_not_moved(self, tmp_path: Path):
         """An incomplete log is readable in the incomplete directory, and is replaced when converted again."""
