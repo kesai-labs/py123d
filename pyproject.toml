@@ -126,6 +126,9 @@ examples = [
 shifts = [
     "protobuf>=6.31",
 ]
+zod = [
+    "h5py",  # OxTS and vehicle data of ZOD Sequences and Drives
+]
 
 [tool.uv]
 conflicts = [

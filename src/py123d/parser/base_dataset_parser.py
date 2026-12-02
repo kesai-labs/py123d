@@ -8,6 +8,7 @@ from py123d.datatypes import BaseMapObject, LogMetadata, MapMetadata, Timestamp
 from py123d.datatypes.modalities.base_modality import BaseModality, BaseModalityMetadata
 from py123d.datatypes.sensors.fisheye_mei_camera import FisheyeMEICameraMetadata
 from py123d.datatypes.sensors.ftheta_camera import FThetaCameraMetadata
+from py123d.datatypes.sensors.kannala_brandt_camera import KannalaBrandtCameraMetadata
 from py123d.datatypes.sensors.lidar import LidarMergedMetadata, LidarMetadata
 from py123d.datatypes.sensors.pinhole_camera import PinholeCameraMetadata
 from py123d.datatypes.sensors.radar import RadarMergedMetadata, RadarMetadata
@@ -232,7 +233,9 @@ class ParsedCamera(BaseModality):
 
     def __init__(
         self,
-        metadata: Union[PinholeCameraMetadata, FisheyeMEICameraMetadata, FThetaCameraMetadata],
+        metadata: Union[
+            PinholeCameraMetadata, FisheyeMEICameraMetadata, FThetaCameraMetadata, KannalaBrandtCameraMetadata
+        ],
         timestamp: Timestamp,
         camera_to_global_se3: Optional[PoseSE3],
         dataset_root: Optional[Union[str, Path]] = None,

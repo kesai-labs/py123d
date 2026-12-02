@@ -210,3 +210,41 @@ class Kitti360CameraSegmentationLabel(CameraSegmentationLabel):
             Kitti360CameraSegmentationLabel.UNKNOWN_OBJECT: DefaultCameraSegmentationLabel.OTHER,
         }
         return mapping[self]
+
+
+@register_camera_segmentation_label
+class ZodCameraSegmentationLabel(CameraSegmentationLabel):
+    """Zenseact Open Dataset (ZOD) image annotations rasterized into a semantic label map.
+
+    ZOD annotates polygons in the front camera image: the drivable ego road (``ego_road.json``, classes
+    ``EgoRoad_Road`` and ``EgoRoad_Debris``) and the lane markings, shaded areas and road paintings of the whole road
+    (``lane_markings.json``). The label map is drawn in this order, so lane markings lie on top of the ego road.
+    Pixels outside every polygon are ``UNLABELED`` (not annotated, which includes the other roads).
+    """
+
+    UNLABELED = 0
+    EGO_ROAD = 1
+    EGO_ROAD_DEBRIS = 2
+    LANE_MARKING_SOLID = 3
+    LANE_MARKING_DASHED = 4
+    LANE_MARKING_BOTTS_DOT = 5
+    LANE_MARKING_ATTENTION = 6
+    LANE_MARKING_OTHER = 7
+    SHADED_AREA = 8
+    ROAD_PAINTING = 9
+
+    def to_default(self) -> DefaultCameraSegmentationLabel:
+        """Inherited, see superclass."""
+        mapping = {
+            ZodCameraSegmentationLabel.UNLABELED: DefaultCameraSegmentationLabel.IGNORE,
+            ZodCameraSegmentationLabel.EGO_ROAD: DefaultCameraSegmentationLabel.ROAD,
+            ZodCameraSegmentationLabel.EGO_ROAD_DEBRIS: DefaultCameraSegmentationLabel.OTHER,
+            ZodCameraSegmentationLabel.LANE_MARKING_SOLID: DefaultCameraSegmentationLabel.ROAD,
+            ZodCameraSegmentationLabel.LANE_MARKING_DASHED: DefaultCameraSegmentationLabel.ROAD,
+            ZodCameraSegmentationLabel.LANE_MARKING_BOTTS_DOT: DefaultCameraSegmentationLabel.ROAD,
+            ZodCameraSegmentationLabel.LANE_MARKING_ATTENTION: DefaultCameraSegmentationLabel.ROAD,
+            ZodCameraSegmentationLabel.LANE_MARKING_OTHER: DefaultCameraSegmentationLabel.ROAD,
+            ZodCameraSegmentationLabel.SHADED_AREA: DefaultCameraSegmentationLabel.ROAD,
+            ZodCameraSegmentationLabel.ROAD_PAINTING: DefaultCameraSegmentationLabel.ROAD,
+        }
+        return mapping[self]

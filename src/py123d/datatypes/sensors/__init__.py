@@ -31,6 +31,11 @@ from py123d.datatypes.sensors.ftheta_camera import (
     FThetaIntrinsics,
     FThetaIntrinsicsIndex,
 )
+from py123d.datatypes.sensors.kannala_brandt_camera import (
+    KannalaBrandtCameraMetadata,
+    KannalaBrandtDistortion,
+    KannalaBrandtDistortionIndex,
+)
 from py123d.datatypes.sensors.lidar import (
     Lidar,
     LidarFeature,
@@ -79,7 +84,9 @@ from py123d.datatypes.sensors.radar import (
 )
 from py123d.datatypes.sensors.segmentation_camera import SegmentationCameraMetadata
 
-CameraMetadata = Union[PinholeCameraMetadata, FisheyeMEICameraMetadata, FThetaCameraMetadata]
+CameraMetadata = Union[
+    PinholeCameraMetadata, FisheyeMEICameraMetadata, FThetaCameraMetadata, KannalaBrandtCameraMetadata
+]
 
 __all__ = [
     # Base camera
@@ -114,6 +121,10 @@ __all__ = [
     "FThetaCameraMetadata",
     "FThetaIntrinsics",
     "FThetaIntrinsicsIndex",
+    # Kannala-Brandt camera
+    "KannalaBrandtCameraMetadata",
+    "KannalaBrandtDistortion",
+    "KannalaBrandtDistortionIndex",
     # Lidar
     "Lidar",
     "LidarFeature",

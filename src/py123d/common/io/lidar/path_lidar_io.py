@@ -113,6 +113,13 @@ def load_point_cloud_data_from_path(
 
         lidar_pcs_dict = load_kitscenes_point_cloud_data_from_path(full_lidar_path)
 
+    elif dataset == "zod":
+        from py123d.parser.zod.zod_sensor_io import load_zod_point_cloud_data_from_path
+
+        # The scan is motion compensated on load; the target time and the frame's ego motion and calibration
+        # files (relative to the sensor root) come from load_kwargs.
+        lidar_pcs_dict = load_zod_point_cloud_data_from_path(full_lidar_path, sensor_root, load_kwargs)
+
     else:
         raise NotImplementedError(f"Loading Lidar data for dataset {dataset} is not implemented.")
 

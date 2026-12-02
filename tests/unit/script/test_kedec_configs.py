@@ -25,7 +25,7 @@ def _compose(*overrides):
 
 @pytest.mark.parametrize(
     "dataset",
-    ["nuplan-mini", "nuplan-tar", "physical-ai-av", "physical-ai-av-zip", "opendv", "nuscenes-mini", "pandaset"],
+    ["nuplan-mini", "nuplan-tar", "physical-ai-av", "physical-ai-av-zip", "opendv", "nuscenes-mini", "pandaset", "zod"],
 )
 def test_without_codec_the_dataset_config_is_unchanged(dataset):
     """Without codec=, the composed dataset configuration equals the dataset file (no codec keys added)."""
