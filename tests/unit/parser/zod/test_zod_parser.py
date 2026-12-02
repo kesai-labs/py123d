@@ -30,10 +30,10 @@ from .zod_fixtures import (
     zod_time_str,
 )
 
-FULL_SCAN_INDICES = [2, 4, 6, 8, 10]  # the full download keeps the keyframe scan and the scans 2, 4, 6, 8 before it
+FRAME_SCAN_INDICES = range(21)  # a frame: the keyframe scan (10) and the ten scans before and after it
 
 
-def _write_frame(root: Path, frame_id: str, scan_indices=FULL_SCAN_INDICES, **kwargs):
+def _write_frame(root: Path, frame_id: str, scan_indices=FRAME_SCAN_INDICES, **kwargs):
     return write_entry(root, f"single_frames/{frame_id}", frame_id, scan_indices, 10, **kwargs)
 
 
@@ -74,13 +74,13 @@ def test_splits_come_from_the_trainval_file_of_their_version_without_blacklisted
 def test_every_scan_is_a_sweep_and_the_keyframe_scan_is_the_one_nearest_the_keyframe_time(tmp_path: Path):
     objects = [zod_object("uuid-1", "Pedestrian", "Pedestrian", location=[-3.0, 12.0, -0.8], size=(0.6, 0.6, 1.7))]
     keyframe_time_us = T0_US + 10 * SCAN_PERIOD_US + KEYFRAME_OFFSET_US
-    info = _write_frame(tmp_path, "000001", scan_indices=range(21), objects=objects, image_times_us=[keyframe_time_us])
+    info = _write_frame(tmp_path, "000001", objects=objects, image_times_us=[keyframe_time_us])
     write_trainval(tmp_path, "frames", "mini", [info], [], [])
     (log_parser,) = ZodParser(splits=["zod-mini_train"], zod_data_root=tmp_path).get_log_parsers()
 
     rows = list(log_parser.iter_modalities_sync())
 
-    # All 21 scans of the mini frame, each compensated to its file-name time plus the keyframe offset.
+    # All 21 scans of the frame, each compensated to its file-name time plus the keyframe offset.
     assert [row.timestamp.time_us for row in rows] == [
         T0_US + k * SCAN_PERIOD_US + KEYFRAME_OFFSET_US for k in range(21)
     ]

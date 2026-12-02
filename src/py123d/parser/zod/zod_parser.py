@@ -249,7 +249,7 @@ class ZodLogParser(BaseLogParser):
         camera_metadata = zod_camera_metadata(calibration)
         first_us = int(ego_motion.timestamps_us[0]) - ZOD_MAX_POSE_EXTRAPOLATION_US
         last_us = int(ego_motion.timestamps_us[-1]) + ZOD_MAX_POSE_EXTRAPOLATION_US
-        if (root / entry.camera_dir).is_dir():  # the full Frames download has no images
+        if (root / entry.camera_dir).is_dir():  # the images are optional in the devkit's download
             for image_path in sorted((root / entry.camera_dir).glob("*.jpg"), key=zod_scan_time_us):
                 time_us = zod_scan_time_us(image_path)
                 if first_us <= time_us <= last_us:
@@ -313,7 +313,7 @@ def _keyframe_modalities(
     if box_detections_2d is not None:
         modalities.append(box_detections_2d)
     label_map = rasterize_zod_image_annotations(ego_road, lane_markings, camera_metadata.width, camera_metadata.height)
-    if label_map is not None:  # also without images: the full Frames download has the annotations only
+    if label_map is not None:  # drawn from the annotations alone, so also written without the images
         camera_to_ego = camera_metadata.camera_to_imu_se3.transformation_matrix
         modalities.append(
             Camera(

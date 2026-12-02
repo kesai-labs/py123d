@@ -35,10 +35,10 @@ annotated at one keyframe) and Drives (29 drives of a few minutes, not annotated
 Sensor Overview
 ~~~~~~~~~~~~~~~
 
-The log of an entry has one row per lidar scan (about 9 Hz): every scan in the entry's folder (the full Frames download
-keeps the keyframe scan and the scans 2, 4, 6 and 8 before it). Each scan holds the points of all three Velodynes, each
-point at its own time; the points are motion compensated with the ego poses of ``ego_motion.json`` into the reference
-frame (ISO 8855, origin at the center of the rear axle) at one time per scan: ``keyframe_time`` for the keyframe scan
+The log of an entry has one row per lidar scan (about 9 Hz): every scan in the entry's folder (a frame has 21, the
+keyframe scan and the ten before and after it). Each scan holds the points of all three Velodynes, each point at its own
+time; the points are motion compensated with the ego poses of ``ego_motion.json`` into the reference frame
+(ISO 8855, origin at the center of the rear axle) at one time per scan: ``keyframe_time`` for the keyframe scan
 (the scan nearest to it), the file-name time plus the same offset for the others. The camera (10.1 Hz), the radar
 (about 16 Hz), the OxTS (100 Hz) and the vehicle signals keep their own times: a row holds of each the sample nearest
 to it within 50 ms (``async_conversion=true`` stores every sample). The 3D boxes belong to the keyframe row.
@@ -79,7 +79,7 @@ Available Modalities
    * - Cameras
      - ✓
      - 1x :class:`~py123d.datatypes.KannalaBrandtCameraMetadata`: :class:`~py123d.datatypes.CameraID.KBCAM_F0`, the
-       blurred front camera (3848x2168). The full Frames download has no images.
+       blurred front camera (3848x2168): the keyframe image of a frame, 10.1 Hz in Sequences and Drives.
    * - Camera Semantic
      - ✓
      - The ego road (``ego_road.json``) and the lane markings, shaded areas and road paintings (``lane_markings.json``)
@@ -148,7 +148,9 @@ ZOD is downloaded with the `ZOD devkit <https://github.com/zenseact/zod>`_ (``pi
   $ZOD_DATA_ROOT/
   ├── trainval-frames-full.json
   ├── trainval-frames-mini.json
+  ├── trainval-sequences-full.json
   ├── trainval-sequences-mini.json
+  ├── trainval-drives-full.json
   ├── trainval-drives-mini.json
   ├── single_frames/
   │   └── 000000/

@@ -170,7 +170,7 @@ _VEHICLE_STATE_SIGNALS = {
     "longitudinal_acceleration_m_s2": "lon_acc_data/acceleration/meters_per_second2/value",
     "body_height_m": "body_height/body_height/meters/value",
     "body_pitch_rad": "body_pitch/angle/radians/value",
-    # in the files of the mini Sequences and Drives, not in the devkit:
+    # in the files of the Sequences and Drives, not in the devkit (each read where the file has it):
     "vertical_acceleration_m_s2": "vertical_acc_data/acceleration/meters_per_second2/value",
     "yaw_rate_rad_s": "yaw_rate_data/angle_rate/radians_per_second/value",
     "valid": "valid/unitless/value",

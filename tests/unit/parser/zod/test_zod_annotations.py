@@ -160,7 +160,7 @@ def _keyframe_modalities(tmp_path: Path, with_image: bool):
         tmp_path,
         "single_frames/000001",
         "000001",
-        [2, 4, 6, 8, 10],
+        range(21),  # a frame: the keyframe scan (10) and the ten scans before and after it
         10,
         image_times_us=[keyframe_us] if with_image else [],
         objects=objects,
@@ -169,10 +169,11 @@ def _keyframe_modalities(tmp_path: Path, with_image: bool):
     write_trainval(tmp_path, "frames", "full", [info], [], [])
     (log_parser,) = ZodParser(splits=["zod_train"], zod_data_root=tmp_path).get_log_parsers()
     rows = list(log_parser.iter_modalities_sync())
+    other_rows = rows[:10] + rows[11:]
     assert not any(
-        isinstance(m, (BoxDetections2D, Camera, CustomModality)) for row in rows[:-1] for m in row.modalities
+        isinstance(m, (BoxDetections2D, Camera, CustomModality)) for row in other_rows for m in row.modalities
     )
-    return rows[-1].modalities, keyframe_us
+    return rows[10].modalities, keyframe_us
 
 
 def test_the_keyframe_row_has_the_2d_boxes_the_label_map_and_the_scene(tmp_path: Path):
@@ -208,7 +209,7 @@ def test_the_keyframe_row_has_the_2d_boxes_the_label_map_and_the_scene(tmp_path:
 
 
 def test_without_images_the_annotations_are_still_written(tmp_path: Path):
-    """The full Frames download has no images, but the annotations of all 100k frames."""
+    """The images are optional in the devkit's download; the annotations of the keyframe are written without them."""
     keyframe, _ = _keyframe_modalities(tmp_path, with_image=False)
     assert not [m for m in keyframe if isinstance(m, ParsedCamera)]
     keys = [m.metadata.modality_key for m in keyframe if isinstance(m, (BoxDetections2D, Camera, CustomModality))]
