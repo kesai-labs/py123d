@@ -1,4 +1,5 @@
 import ctypes
+import os
 import platform
 import sys
 
@@ -18,12 +19,23 @@ def test_malloc_trim_is_found_with_glibc():
     assert trim.argtypes == [ctypes.c_size_t] and trim.restype is ctypes.c_int
 
 
+def _resident_bytes() -> int:
+    """The memory of the process that is in RAM (Linux)."""
+    with open("/proc/self/statm") as f:
+        return int(f.read().split()[1]) * os.sysconf("SC_PAGE_SIZE")
+
+
 @pytest.mark.skipif(not _GLIBC, reason="malloc_trim is a glibc function")
 def test_freed_memory_is_returned_with_glibc():
-    """About 100 MB freed in small blocks (heap memory, below the mmap threshold) is given back."""
+    """About 100 MB freed in small blocks (heap memory, below the mmap threshold) is given back: the resident memory
+    drops. ``malloc_trim`` reports success also when there was nothing to return, so its result alone shows nothing."""
     blocks = [bytearray(1024) for _ in range(100_000)]
+    kept = blocks[::64]  # free() returns nothing from between blocks that stay allocated, only malloc_trim does
     del blocks
+    before = _resident_bytes()
     assert release_freed_memory() is True
+    assert before - _resident_bytes() > 50 * 2**20
+    del kept
 
 
 @pytest.mark.skipif(_GLIBC, reason="other C libraries and systems have no malloc_trim")
