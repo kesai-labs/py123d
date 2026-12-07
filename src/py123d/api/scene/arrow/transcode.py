@@ -89,10 +89,14 @@ class GridSelection(CameraSelection):
     """Keeps, per camera, the image nearest to each time of a uniform grid, with hysteresis.
 
     :param config: The period, phase (``grid_phase_us``), hysteresis and limit of the selection. Without a limit, a
-        grid time keeps the image that continues the previously kept one within half the grid period, and any other
-        image (the first, the first after a gap, one beyond the last) only within half the camera's frame period, so
-        that it does not keep an image of the other phase. (A limit of half the frame period everywhere drops images
-        of a camera half a frame period off the grid: with timing jitter, the nearest image lies just beyond it.)
+        grid time keeps the image that continues the previously kept one (the image about one grid period after it)
+        within half the grid period. Where that image is missing (a missing image, or beyond the last one), the grid
+        time keeps none, also for a camera half a frame period off the grid, whose image of the other phase lies as
+        near. Any other image (the first, the first after a grid time without one, or an image of the other phase that
+        a drifting clock makes the nearer one) is kept only within half the camera's frame period. So a missing image
+        never makes two kept images lie half a grid period apart. (A limit of half the frame period everywhere drops
+        images of a camera half a frame period off the grid: with timing jitter, the nearest image lies just beyond
+        it.)
     """
 
     config: FrameSelectionConfig = field(default_factory=lambda: FrameSelectionConfig(mode="grid"))

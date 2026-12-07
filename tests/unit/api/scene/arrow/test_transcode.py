@@ -292,6 +292,38 @@ def test_grid_selection_keeps_no_image_of_the_other_phase_in_a_gap():
     assert len(kept) == 20 - 4  # 1.018 ... 1.918 and 2.418 ... 2.918; the grid times 2.0 ... 2.3 s keep none
 
 
+@pytest.mark.parametrize(
+    "first_us, missing_us",
+    [
+        (990_000, 1_990_000),  # images at phase -10 and 40 ms: the row after 1.940 s is 2.040 s, 40 ms off 2.0 s
+        (1_000_000, 2_000_000),  # images at phase 0 and 50 ms: the row after 1.950 s is 2.050 s, 50 ms off 2.0 s
+    ],
+)
+def test_grid_selection_keeps_no_image_of_the_other_phase_after_one_missing_image(first_us, missing_us):
+    """When the one image that continues the kept ones is missing, the image in its row is of the other phase: the
+    grid time keeps none, and the kept images stay 100 ms apart."""
+    selection = GridSelection(FrameSelectionConfig(mode="grid", period_us=100_000, grid_phase_us=0))
+    ts = first_us + np.arange(40) * 50_000
+    ts = ts[ts != missing_us]
+    kept = ts[selection.select(Path("."), {"camera.pcam_f0": ts})["camera.pcam_f0"]]
+    expected = np.concatenate(
+        [np.arange(first_us, missing_us, 100_000), np.arange(missing_us + 100_000, first_us + 1_950_000, 100_000)]
+    )
+    np.testing.assert_array_equal(kept, expected)  # the grid time 2.0 s keeps none
+
+
+def test_grid_selection_keeps_no_image_of_the_other_phase_after_one_missing_image_half_a_frame_off_the_grid():
+    """Images 25 ms off the grid: when the image that continues the kept ones (2.025 s) is missing, the image of the
+    other phase (1.975 s) also lies 25 ms from the grid time 2.0 s. The grid time keeps none; the kept images change
+    phase across the gap, 150 ms apart, and are never 50 ms apart."""
+    selection = GridSelection(FrameSelectionConfig(mode="grid", period_us=100_000, grid_phase_us=0))
+    ts = 1_025_000 + np.arange(40) * 50_000  # 1.025 ... 2.975 s
+    ts = ts[ts != 2_025_000]
+    kept = ts[selection.select(Path("."), {"camera.pcam_f0": ts})["camera.pcam_f0"]]
+    assert np.diff(kept).min() >= 100_000
+    assert len(kept) == 21 - 1  # the grid times 1.0 ... 3.0 s, but for 2.0 s
+
+
 def test_failure_leaves_the_target_untouched(source_log, tmp_path, monkeypatch):
     from py123d.api.scene.arrow import transcode
 
