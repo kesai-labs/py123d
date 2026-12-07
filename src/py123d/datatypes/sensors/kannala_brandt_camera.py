@@ -102,7 +102,9 @@ class KannalaBrandtCameraMetadata(BaseCameraMetadata):
     ``theta = atan2(sqrt(X^2 + Y^2), Z)`` from the optical axis is imaged at the distance
     ``theta_d = theta * (1 + k1 theta^2 + k2 theta^4 + k3 theta^6 + k4 theta^8)`` (in focal lengths) from the
     principal point, in the direction of ``(X, Y)``: ``u = fx * theta_d * X / r + cx``, ``v = fy * theta_d * Y / r + cy``
-    with ``r = sqrt(X^2 + Y^2)``. Unlike a pinhole camera, the model covers points at or behind 90 degrees.
+    with ``r = sqrt(X^2 + Y^2)``. Unlike a pinhole camera, the model covers points at or behind 90 degrees; where
+    ``theta_d`` stops rising before 90 degrees, :meth:`project_to_image` marks the points beyond as outside the field
+    of view.
 
     References: J. Kannala and S. S. Brandt, "A generic camera model and calibration method for conventional,
     wide-angle, and fish-eye lenses", TPAMI 2006; https://docs.opencv.org/4.x/db/d58/group__calib3d__fisheye.html
@@ -249,7 +251,8 @@ class KannalaBrandtCameraMetadata(BaseCameraMetadata):
 
         :param points_cam: (N, 3) array of 3D points in the camera coordinate frame.
         :return: A tuple of (pixel_coords (N,2), in_fov_mask (N,), depth (N,)). The depth is the z coordinate; points
-            behind the camera (z <= 0) are outside the field of view.
+            behind the camera (z <= 0), and points beyond the angle where ``theta_d`` stops rising (see
+            :meth:`_max_theta`), are outside the field of view.
         :raises ValueError: If the intrinsics are not set.
         """
         if self._intrinsics is None:
@@ -268,8 +271,18 @@ class KannalaBrandtCameraMetadata(BaseCameraMetadata):
         v = self._intrinsics.fy * y * scale + self._intrinsics.cy
         pixel_coords = np.column_stack([u, v])
         depth = z.copy()
-        in_fov_mask = self._compute_in_fov_mask(pixel_coords, depth)
+        in_fov_mask = self._compute_in_fov_mask(pixel_coords, depth) & (theta <= self._max_theta())
         return pixel_coords, in_fov_mask, depth
+
+    def _max_theta(self) -> float:
+        """The largest angle from the optical axis at which ``theta_d`` still rises, at most pi / 2. Beyond it the
+        polynomial falls again, and a point would be imaged on top of points nearer the axis (some ZOD calibrations
+        peak at 81 degrees and image points 88 to 90 degrees off the axis in the corners of the image)."""
+        k1, k2, k3, k4 = self._coefficients
+        # d theta_d / d theta = 1 + 3 k1 t + 5 k2 t^2 + 7 k3 t^3 + 9 k4 t^4, with t = theta^2.
+        roots = np.roots([9.0 * k4, 7.0 * k3, 5.0 * k2, 3.0 * k1, 1.0])
+        t = roots.real[(np.abs(roots.imag) <= 1e-9 * np.abs(roots)) & (roots.real > 0)]
+        return float(min(np.sqrt(t.min()), np.pi / 2)) if len(t) else np.pi / 2
 
     def _undistort_angle(self, theta_d: float, iterations: int = 20) -> float:
         """The angle from the optical axis whose distorted angle is ``theta_d`` (pixel distance over focal length), by

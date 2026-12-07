@@ -85,6 +85,17 @@ def test_points_on_the_axis_and_behind_the_camera():
     assert np.all(np.isfinite(pixels))
 
 
+def test_a_point_beyond_the_peak_of_the_distortion_is_outside_the_field_of_view():
+    """With these coefficients theta_d rises to 1.278 at 81.1 degrees and falls back to 1.148 at 90 degrees. A lidar
+    point of a ZOD drive 2.56 m left of and 1.34 m below the camera, 1 cm ahead of it (89.8 degrees off the axis),
+    is imaged at about (22, 2106) px, in the lower left corner of the image, where the image shows rays about 70
+    degrees off the axis."""
+    camera = _zod_camera()
+    pixels, in_fov, _ = camera.project_to_image(np.array([[-2.56, 1.34, 0.01]]))
+    assert 0 <= pixels[0, 0] < 3848 and 0 <= pixels[0, 1] < 2168
+    assert not in_fov[0]
+
+
 def test_the_field_of_view_matches_the_zod_calibration():
     camera = _zod_camera()
     # calibration.json of 009158: "field_of_view": [121.16, 67.29]
