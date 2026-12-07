@@ -84,6 +84,7 @@ def select_nearest_frames(
     hysteresis_us: int = 0,
     step: Optional[int] = None,
     limit_us: Optional[int] = None,
+    jump_limit_us: Optional[int] = None,
 ) -> npt.NDArray[np.int64]:
     """The kept frame for each reference time.
 
@@ -91,12 +92,21 @@ def select_nearest_frames(
     after the previously kept one, unless the nearest frame is nearer than it by more than ``hysteresis_us`` (as the
     rule of the report camera-lidar-compression, ``sync_analysis.select``). With a limit, a reference time whose kept
     frame is farther than ``limit_us`` keeps no frame (-1), and the next reference time starts from its nearest frame.
+    With ``jump_limit_us``, the frame that continues the previously kept one is the frame within ``jump_limit_us`` of one
+    reference interval after it (not the row ``step`` after it); a reference time where that frame is missing keeps no
+    frame, and any other kept frame must lie within ``jump_limit_us`` of its reference time.
 
     :param frame_ts: Sorted frame times in us.
     :param ref_ts: Sorted reference times in us.
     :param hysteresis_us: The hysteresis in us (0: nearest frames).
     :param step: Frames per reference period; estimated from the median intervals when None.
     :param limit_us: Largest offset of a kept frame from its reference time, or None.
+    :param jump_limit_us: Half the frame period, or None. A frame within it of one reference interval after the
+        previously kept frame continues that frame. Where that frame is missing (a missing frame, or beyond the last
+        one), the reference time keeps no frame. Any other kept frame (the first, the first after a reference time
+        without one, or a frame of the other phase nearer by more than the hysteresis) must lie within ``jump_limit_us``
+        of its reference time. The kept frames thus change phase only where a drifting clock makes the other phase the
+        nearer one, never next to a missing frame.
     :return: One frame index per reference time, -1 where no frame is kept. Two reference times may keep the same
         frame when frames are missing.
     """
@@ -114,14 +124,31 @@ def select_nearest_frames(
     n = len(frame_ts)
     for k in range(len(ref_ts)):
         ref = int(ref_ts[k])
-        if hysteresis_us and previous is not None:
-            candidate = previous + step
-            if candidate < n and near[k] != candidate:
-                candidate_offset = abs(int(frame_ts[candidate]) - ref)
-                within_limit = limit_us is None or candidate_offset <= limit_us
-                if within_limit and abs(int(frame_ts[near[k]]) - ref) + hysteresis_us >= candidate_offset:
-                    out[k] = candidate
-        if limit_us is not None and abs(int(frame_ts[out[k]]) - ref) > limit_us:
+        candidate: Optional[int] = None  # the frame that continues the previously kept one
+        if previous is not None:
+            if jump_limit_us is None:
+                candidate = previous + step if previous + step < n else None
+            else:
+                # By time, not by row: after a missing frame, the row ``step`` after the previously kept one is of the
+                # other phase. The previously kept frame is that of the reference time k - 1.
+                expected = int(frame_ts[previous]) + ref - int(ref_ts[k - 1])
+                candidate = int(nearest_indices(frame_ts, [expected])[0])
+                if abs(int(frame_ts[candidate]) - expected) > jump_limit_us:
+                    candidate = None
+        if hysteresis_us and candidate is not None and near[k] != candidate:
+            candidate_offset = abs(int(frame_ts[candidate]) - ref)
+            within_limit = limit_us is None or candidate_offset <= limit_us
+            if within_limit and abs(int(frame_ts[near[k]]) - ref) + hysteresis_us >= candidate_offset:
+                out[k] = candidate
+        if jump_limit_us is not None and previous is not None and candidate is None:
+            # The frame that continues the previously kept one is missing: keep no frame of the other phase next to it.
+            out[k] = -1
+            previous = None
+            continue
+        limit = limit_us
+        if jump_limit_us is not None and (candidate is None or out[k] != candidate):
+            limit = jump_limit_us if limit is None else min(limit, jump_limit_us)
+        if limit is not None and abs(int(frame_ts[out[k]]) - ref) > limit:
             out[k] = -1
             previous = None
         else:
