@@ -413,7 +413,7 @@ def _extract_nuscenes_traffic_lights(
 
     A record has the 6-DoF ``pose`` of the housing (``tx``, ``ty``, ``tz``, ``rx``, ``ry``, ``rz``), a ``line_token``
     pointing from the light in the direction it faces, and the road block(s) it guides traffic from
-    (``from_road_block_tokens``). Lanes are assigned to road blocks as lane groups, so the controlled lanes are the
+    (``from_road_block_token``). Lanes are assigned to road blocks as lane groups, so the controlled lanes are the
     lanes of these lane groups. Stop lines name their lights through ``traffic_light_tokens``.
     """
     lane_ids_by_road_block: Dict[str, List[str]] = {}
@@ -437,11 +437,14 @@ def _extract_nuscenes_traffic_lights(
 
         # Facing direction: the arrow line points from the light towards the approaching traffic, which is the
         # opposite of the 123D convention (driving direction of the controlled lanes).
+        x, y = float(pose["tx"]), float(pose["ty"])
         yaw: Optional[float] = None
         if record.get("line_token"):
             line = nuscenes_map.extract_line(record["line_token"])
             coords = np.asarray(line.coords, dtype=np.float64)
             if len(coords) >= 2:
+                # The line starts at the light. singapore-queenstown and singapore-hollandvillage have tx = ty = 0.
+                x, y = float(coords[0, 0]), float(coords[0, 1])
                 direction = coords[-1, :2] - coords[0, :2]
                 yaw = float(np.arctan2(direction[1], direction[0]) + np.pi)
         if yaw is None:
@@ -459,8 +462,8 @@ def _extract_nuscenes_traffic_lights(
             TrafficLight.from_pose(
                 object_id=record["token"],
                 pose_se3=PoseSE3(
-                    float(pose["tx"]),
-                    float(pose["ty"]),
+                    x,
+                    y,
                     float(pose["tz"]),
                     quaternion.qw,
                     quaternion.qx,

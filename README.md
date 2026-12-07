@@ -5,7 +5,7 @@
     <img alt="Logo" src="https://kesai.eu/py123d/_static/123D_logo_transparent_black.svg" width="500">
   </picture>
   <h2 align="center">123D: Unifying Multi-Modal Autonomous Driving Data at Scale</h2>
-  <h3 align="center"><a href="https://arxiv.org/abs/2605.08084">Paper</a> | <a href="https://youtu.be/zZGRQ-hE2hk">Video</a> | <a href="https://kesai.eu/py123d/">Documentation</a></h3>
+  <h3 align="center"><a href="https://arxiv.org/abs/2605.08084">Paper</a> | <a href="https://kesai.eu/blog/2026-12-02-py123d/">Blog</a> | <a href="https://youtu.be/zZGRQ-hE2hk">Video</a> | <a href="https://kesai.eu/py123d/">Documentation</a></h3>
 </h1>
 
 <p align="center">
@@ -335,7 +335,7 @@ No breaking changes to the public API, Arrow schema, or CLI entry points.
 ```bibtex
 @article{Dauner2026ARXIV,
   title={123D: Unifying Multi-Modal Autonomous Driving Data at Scale},
-  author={Dauner, Daniel and Charraut, Valentin and Berle, Bastian and Li, Tianyu and Nguyen, Long and Wang, Jiabao and Jing, Changhui and Igl, Maximilian and Caesar, Holger and Ivanovic, Boris and Geiger, Andreas and Chitta, Kashyap},
+  author={Dauner, Daniel and Nguyen, Long and Charraut, Valentin and Berle, Bastian and Li, Tianyu and Wang, Jiabao and Jing, Changhui and Igl, Maximilian and Caesar, Holger and Ivanovic, Boris and Liao, Yiyi and Geiger, Andreas and Chitta, Kashyap},
   journal={arXiv preprint arXiv:2605.08084},
   year={2026}
 }
