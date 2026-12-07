@@ -135,23 +135,21 @@ def _load(scan_path: Path, root: Path, info, target_us: int):
     )
 
 
-def test_points_of_a_constant_velocity_ego_are_compensated_to_the_target_time(tmp_path: Path):
-    """The ego drives at 10 m/s along x; a static point measured at any time of the scan lands where it is at the
-    target time in the reference frame: its world position minus the ego position at the target time."""
+def test_a_scan_is_moved_from_its_file_time_to_the_target_time(tmp_path: Path):
+    """ZOD stores a scan compensated to its file-name time. The ego drives at 10 m/s along x; a static point, measured
+    at any time of the scan, lands where it is at the target time in the reference frame: its world position minus the
+    ego position at the target time. Compensating each point again with its own time would move the points measured
+    57 ms before and after the file-name time 1.14 m apart."""
     world_points = np.array([[20.0, 5.0, 0.5]] * 5 + [[-10.0, -3.0, 1.0]] * 5)
     relative_times_us = np.tile(np.array([-57_000, -20_000, 0, 30_000, 57_000]), 2)
     info = _write_frame(tmp_path, "000001", [0, 10], world_points=world_points, relative_times_us=relative_times_us)
     scan_path = tmp_path / "single_frames/000001/lidar_velodyne" / f"000001_india_{zod_time_str(T0_US)}.npy"
-    target_us = T0_US + KEYFRAME_OFFSET_US  # scan 0: its first points precede the first ego pose
+    target_us = T0_US + KEYFRAME_OFFSET_US
 
     xyz, features = _load(scan_path, tmp_path, info, target_us)
 
     assert xyz == pytest.approx(world_points - constant_velocity_pose(target_us)[:3, 3], abs=1e-4)
     assert features[LidarFeature.TIMESTAMPS.serialize()].tolist() == (T0_US + relative_times_us).tolist()
-    # Without compensation, the points measured 57 ms before and after would be 1.14 m apart.
-    raw = np.load(scan_path)
-    raw_ego = np.stack([raw["x"], raw["y"], raw["z"]], axis=-1) @ LIDAR_TO_EGO[:3, :3].T + LIDAR_TO_EGO[:3, 3]
-    assert np.ptp(raw_ego[:5, 0]) == pytest.approx(1.14, abs=1e-3)
 
 
 def test_ego_returns_are_removed_in_the_lidar_frame(tmp_path: Path):

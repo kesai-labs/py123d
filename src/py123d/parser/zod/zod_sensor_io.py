@@ -15,7 +15,7 @@ from py123d.geometry.transform import rel_to_abs_points_3d_array
 from py123d.parser.zod.utils.zod_constants import ZOD_EGO_RETURNS_BOX, ZOD_RADAR_ID
 from py123d.parser.zod.utils.zod_utils import (
     ZodEgoMotion,
-    motion_compensate_points,
+    motion_compensate_scan,
     read_json,
     zod_diode_to_lidar_ids_and_channels,
     zod_lidar_to_ego_matrix,
@@ -40,10 +40,11 @@ def load_zod_point_cloud_data_from_path(
 ) -> Tuple[npt.NDArray[np.float32], Dict[str, np.ndarray]]:
     """Loads one ZOD lidar scan, motion compensated into the reference frame at one time.
 
-    The scan holds the points of the VLS-128 and the two VLP-16 in the VLS-128 frame, each at its own time
-    (``is_compensated: false``). Every point is moved with the ego poses of ``ego_motion.json`` into the reference
-    frame (the 123D IMU frame, ISO 8855 at the rear axle) at ``target_timestamp_us`` (see
-    :func:`~py123d.parser.zod.utils.zod_utils.motion_compensate_points`).
+    The scan holds the points of the VLS-128 and the two VLP-16 in the VLS-128 frame, each measured at its own time
+    and compensated by ZOD to the file-name time, in Frames, Sequences and Drives alike (the ``is_compensated`` flag of
+    the info files says false for Frames). The scan is moved rigidly with the ego poses of ``ego_motion.json`` into the
+    reference frame (the 123D IMU frame, ISO 8855 at the rear axle) at ``target_timestamp_us`` (see
+    :func:`~py123d.parser.zod.utils.zod_utils.motion_compensate_scan`).
 
     The points that hit the ego vehicle are removed as the devkit's ``LidarData.from_npy`` does by default.
 
@@ -62,12 +63,13 @@ def load_zod_point_cloud_data_from_path(
     xyz_lidar = np.stack([scan["x"], scan["y"], scan["z"]], axis=-1)
     scan = scan[~np.all((xyz_lidar > ZOD_EGO_RETURNS_BOX[0]) & (xyz_lidar < ZOD_EGO_RETURNS_BOX[1]), axis=-1)]
 
-    point_timestamps_us = zod_scan_time_us(npy_path) + scan["timestamp"].astype(np.int64)
-    points_ego = motion_compensate_points(
+    scan_timestamp_us = zod_scan_time_us(npy_path)
+    point_timestamps_us = scan_timestamp_us + scan["timestamp"].astype(np.int64)
+    points_ego = motion_compensate_scan(
         points_lidar=np.stack([scan["x"], scan["y"], scan["z"]], axis=-1),
-        point_timestamps_us=point_timestamps_us,
         lidar_to_ego=_load_lidar_to_ego(sensor_root / load_kwargs["calibration_path"]),
         ego_motion=_load_ego_motion(sensor_root / load_kwargs["ego_motion_path"]),
+        scan_timestamp_us=scan_timestamp_us,
         target_timestamp_us=int(load_kwargs["target_timestamp_us"]),
     )
 

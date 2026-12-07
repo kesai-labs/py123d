@@ -5,7 +5,8 @@ Conventions (ZOD devkit ``zod`` 0.8.0, paper arXiv:2305.02008):
 - Reference ("ego") frame: ISO 8855 (x forward, y left, z up) with the origin at the center of the rear axle
   (paper, Sec. 3.2). This is the 123D IMU frame of ZOD logs.
 - LiDAR: one ``.npy`` file per scan holds the points of all three Velodynes (one VLS-128, two VLP-16) in the frame of
-  the VLS-128 (``Lidar.VELODYNE``), not motion compensated. ``calibration.json`` ``FC.lidar_extrinsics`` is the pose
+  the VLS-128 (``Lidar.VELODYNE``), motion compensated to the scan time in the file name (in Frames too, whose
+  ``is_compensated`` flag says false). ``calibration.json`` ``FC.lidar_extrinsics`` is the pose
   of that frame in the reference frame (``zod/data_classes/calibration.py``). The per-point ``timestamp`` is in
   microseconds relative to the scan time in the file name (``zod/data_classes/sensor.py``, ``LidarData.from_npy``).
 - Ego motion: ``ego_motion.json`` holds 4x4 poses of the reference frame in a local frame, at UTC epoch timestamps in

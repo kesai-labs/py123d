@@ -66,10 +66,11 @@ def make_scan(
     relative_times_us: np.ndarray,
     pose_fn: Callable[[int], np.ndarray] = constant_velocity_pose,
 ) -> np.ndarray:
-    """A scan measuring static world points: each point in the lidar frame at its own time."""
+    """A scan measuring static world points, as ZOD stores scans: each point measured at its own time and compensated
+    to the scan's file-name time (in the lidar frame at that time)."""
     scan = np.zeros(len(world_points), dtype=NPY_DTYPE)
-    for i, (point, relative_us) in enumerate(zip(world_points, relative_times_us)):
-        lidar_to_world = pose_fn(scan_time_us + int(relative_us)) @ LIDAR_TO_EGO
+    lidar_to_world = pose_fn(scan_time_us) @ LIDAR_TO_EGO
+    for i, point in enumerate(world_points):
         scan[i]["x"], scan[i]["y"], scan[i]["z"] = (np.linalg.inv(lidar_to_world) @ np.append(point, 1.0))[:3]
     scan["timestamp"] = relative_times_us
     scan["intensity"] = 100
