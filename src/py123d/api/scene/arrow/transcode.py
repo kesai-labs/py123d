@@ -40,6 +40,7 @@ from py123d.api.utils.arrow_metadata_utils import get_metadata_from_arrow_schema
 from py123d.common.frame_selection import FrameSelectionConfig, select_nearest_frames, uniform_reference_grid
 from py123d.common.io.camera.av1_camera_io import av1_file_name, read_av1_frame
 from py123d.common.io.lidar.point_cloud_codec_registry import decode_point_cloud
+from py123d.common.utils.memory_utils import release_freed_memory
 from py123d.datatypes.metadata.log_metadata import LogMetadata
 from py123d.datatypes.sensors.base_camera import BaseCameraMetadata
 from py123d.datatypes.sensors.lidar import Lidar, LidarMergedMetadata, LidarMetadata
@@ -496,6 +497,8 @@ def transcode_log(
         # after a failure: tasks that have not started are dropped, running tasks end first
         for pool in (camera_pool, lidar_pool):
             pool.shutdown(wait=True, cancel_futures=True)
+        # The memory the closed video encoders freed, once per log: not while other cameras are still encoding.
+        release_freed_memory()
     rewrite_sync_cameras(source_dir / _SYNC_FILE, work_dir / _SYNC_FILE, written, dict(sorted(new_streams.items())))
 
     target_dir.mkdir(parents=True, exist_ok=True)
