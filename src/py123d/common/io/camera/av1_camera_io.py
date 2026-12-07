@@ -8,8 +8,6 @@ conversion to RGB uses the color range and matrix that the file declares (full-r
 
 from __future__ import annotations
 
-import ctypes
-import ctypes.util
 import logging
 import os
 import queue
@@ -33,27 +31,6 @@ AV1_FILE_SUFFIX = ".av1.mp4"
 AV1_FORMAT_VERSION = 1
 _ENCODERS = {"nvenc": "av1_nvenc", "svt": "libsvtav1"}
 _COLOR_RANGE_JPEG, _COLOR_RANGE_MPEG = 2, 1
-
-
-@lru_cache(maxsize=1)
-def _malloc_trim() -> Optional[Any]:
-    """glibc's ``malloc_trim``, None where it is not available (other C libraries, other systems)."""
-    try:
-        return ctypes.CDLL(ctypes.util.find_library("c") or "libc.so.6").malloc_trim
-    except (OSError, AttributeError):
-        return None
-
-
-def release_freed_memory() -> None:
-    """Returns the freed heap memory of the process to the operating system.
-
-    glibc keeps the memory that a closed encoder freed: a process that encodes one video after another (one log
-    after another, e.g. ZOD's one log per frame) grew by about 2 GB per closed SVT-AV1 encoder of 3848x2168 images
-    (PyAV 15.1, SVT-AV1 3.0), with ``malloc_trim`` by 0.2 GB.
-    """
-    trim = _malloc_trim()
-    if trim is not None:
-        trim(0)
 
 
 def av1_file_name(modality_key: str) -> str:
@@ -420,7 +397,6 @@ class AV1Writer:
             self._container.close()
             self._container = None
             self._stream = None
-            release_freed_memory()
 
 
 class AV1Reader:

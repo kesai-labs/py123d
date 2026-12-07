@@ -312,6 +312,41 @@ def test_cameras_and_lidars_are_transcoded_at_the_same_time(source_log, tmp_path
     assert _table(_log_dir(tmp_path) / "camera.pcam_f0.arrow").num_rows == 12
 
 
+def test_freed_memory_is_returned_once_per_log_after_all_cameras(source_log, tmp_path, monkeypatch):
+    """The heap is trimmed once per log, after every camera and lidar finished (not while one is still encoding),
+    also when a transcoder fails."""
+    from py123d.api.scene.arrow import transcode
+
+    events = []
+    camera, lidar = transcode.transcode_camera, transcode.transcode_lidar
+
+    def camera_logged(*args, **kwargs):
+        result = camera(*args, **kwargs)
+        events.append("camera")
+        return result
+
+    def lidar_logged(*args, **kwargs):
+        result = lidar(*args, **kwargs)
+        events.append("lidar")
+        return result
+
+    monkeypatch.setattr(transcode, "transcode_camera", camera_logged)
+    monkeypatch.setattr(transcode, "transcode_lidar", lidar_logged)
+    monkeypatch.setattr(transcode, "release_freed_memory", lambda: events.append("trim"))
+    log_metadata = make_log_metadata()
+    assert transcode_log(source_log, tmp_path, log_metadata.split, log_metadata.log_name, _config(), EvenImages())
+    assert events.count("trim") == 1 and events[-1] == "trim" and {"camera", "lidar"} <= set(events)
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("lidar failed")
+
+    events.clear()
+    monkeypatch.setattr(transcode, "transcode_lidar", broken)
+    with pytest.raises(RuntimeError, match="lidar failed"):
+        transcode_log(source_log, tmp_path, log_metadata.split, log_metadata.log_name, _config(force=True))
+    assert events[-1] == "trim" and events.count("trim") == 1
+
+
 def test_copies_of_write_protected_files_are_writable(source_log, tmp_path):
     """The copied files keep the content and the modification time, not the mode of a write-protected source."""
     import os

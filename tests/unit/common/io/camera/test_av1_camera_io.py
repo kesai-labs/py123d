@@ -170,17 +170,6 @@ class TestSessionReuseConfig:
         fresh = av1_camera_io.av1_codec_metadata(VideoCodecConfig(), "av1_nvenc")
         assert "session" not in fresh and "zerolatency" not in fresh["options"]
 
-    def test_closing_a_fresh_encoder_returns_the_freed_memory(self, tmp_path, monkeypatch):
-        """glibc keeps the memory a closed encoder freed (about 2 GB per SVT-AV1 encoder of 3848x2168 images);
-        closing the video trims the heap, so a process can encode one log after another."""
-        calls = []
-        monkeypatch.setattr(av1_camera_io, "release_freed_memory", lambda: calls.append(1))
-        _write(tmp_path / "a.av1.mp4", _frames(3))
-        _write(tmp_path / "b.av1.mp4", _frames(3))
-        assert len(calls) == 2
-        monkeypatch.undo()
-        av1_camera_io.release_freed_memory()  # the real one runs (or does nothing without glibc)
-
     def test_svt_ignores_session_reuse(self, tmp_path):
         config = VideoCodecConfig(backend="svt", svt_preset=12, svt_crf=30, nvenc_reuse_sessions=True)
         _write(tmp_path / "a.av1.mp4", _frames(5), config)

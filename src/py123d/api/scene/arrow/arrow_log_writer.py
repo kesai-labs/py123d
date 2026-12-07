@@ -37,6 +37,7 @@ from py123d.api.scene.base_log_writer import BaseLogWriter
 from py123d.api.utils.arrow_metadata_utils import _NON_MODALITY_FILES, add_metadata_to_arrow_schema
 from py123d.api.utils.cache_source_utils import build_cache_source_info
 from py123d.common.frame_selection import match_frames
+from py123d.common.utils.memory_utils import release_freed_memory
 from py123d.common.utils.uuid_utils import create_deterministic_uuid
 from py123d.datatypes import LogMetadata
 from py123d.datatypes.custom.custom_modality import CustomModalityMetadata
@@ -217,7 +218,8 @@ class ArrowLogWriter(BaseLogWriter):
         """Close all open modality writers.
 
         Every writer is closed, also when an earlier one raises (for example a lidar writer whose encoding thread
-        failed), so that no file or encoder session stays open; the first error is raised afterwards.
+        failed), so that no file or encoder session stays open; the first error is raised afterwards. The memory the
+        closed writers freed (e.g. their video encoders) is then returned to the operating system, once per log.
         """
         if self._state is not None:
             first_error: Optional[BaseException] = None
@@ -228,6 +230,7 @@ class ArrowLogWriter(BaseLogWriter):
                     if first_error is None:
                         first_error = error
             self._state.modality_writers.clear()
+            release_freed_memory()
             if first_error is not None:
                 raise first_error
 
