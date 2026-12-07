@@ -111,9 +111,7 @@ class GridSelection(CameraSelection):
                 limit, jump_limit = self.config.limit_us, None
             else:
                 limit, jump_limit = half, int(np.median(np.diff(ts))) // 2 if len(ts) > 1 else None
-            rows = select_nearest_frames(
-                ts, grid, self.config.hysteresis_us, limit_us=limit, jump_limit_us=jump_limit
-            )
+            rows = select_nearest_frames(ts, grid, self.config.hysteresis_us, limit_us=limit, jump_limit_us=jump_limit)
             kept[key] = np.unique(rows[rows >= 0])
         return kept
 
