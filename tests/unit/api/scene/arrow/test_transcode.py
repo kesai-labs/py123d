@@ -281,6 +281,17 @@ def test_grid_selection_keeps_no_image_of_the_other_phase_beyond_the_last_image(
     np.testing.assert_array_equal(kept, np.arange(0, 20, 2))  # the grid time 2.0 s, 32 ms after it, keeps none
 
 
+def test_grid_selection_keeps_no_image_of_the_other_phase_in_a_gap():
+    """Next to a gap in the images, a grid time keeps no image of the other phase: the kept images stay 100 ms
+    apart, as beyond the first and last image."""
+    selection = GridSelection(FrameSelectionConfig(mode="grid", period_us=100_000, grid_phase_us=0))
+    ts = 1_000_000 + 18_000 + np.arange(40) * 50_000  # images at phase 18 and 68 ms
+    ts = ts[(ts <= 1_968_000) | (ts >= 2_368_000)]  # a gap after 1.968 s (68 ms) up to 2.368 s (68 ms)
+    kept = ts[selection.select(Path("."), {"camera.pcam_f0": ts})["camera.pcam_f0"]]
+    np.testing.assert_array_equal(kept % 100_000, np.full(len(kept), 18_000))
+    assert len(kept) == 20 - 4  # 1.018 ... 1.918 and 2.418 ... 2.918; the grid times 2.0 ... 2.3 s keep none
+
+
 def test_failure_leaves_the_target_untouched(source_log, tmp_path, monkeypatch):
     from py123d.api.scene.arrow import transcode
 

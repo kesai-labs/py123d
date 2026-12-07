@@ -84,6 +84,7 @@ def select_nearest_frames(
     hysteresis_us: int = 0,
     step: Optional[int] = None,
     limit_us: Optional[int] = None,
+    jump_limit_us: Optional[int] = None,
 ) -> npt.NDArray[np.int64]:
     """The kept frame for each reference time.
 
@@ -91,12 +92,17 @@ def select_nearest_frames(
     after the previously kept one, unless the nearest frame is nearer than it by more than ``hysteresis_us`` (as the
     rule of the report camera-lidar-compression, ``sync_analysis.select``). With a limit, a reference time whose kept
     frame is farther than ``limit_us`` keeps no frame (-1), and the next reference time starts from its nearest frame.
+    A kept frame that does not continue the previously kept one (``step`` frames after it), such as the first kept
+    frame or the first after a gap, must in addition lie within ``jump_limit_us``.
 
     :param frame_ts: Sorted frame times in us.
     :param ref_ts: Sorted reference times in us.
     :param hysteresis_us: The hysteresis in us (0: nearest frames).
     :param step: Frames per reference period; estimated from the median intervals when None.
     :param limit_us: Largest offset of a kept frame from its reference time, or None.
+    :param jump_limit_us: Largest offset of a kept frame that does not continue the previously kept one, or None.
+        With half the frame period, a reference time where the frames continuing the previous ones are missing (in a
+        gap, or beyond the first or last frame) keeps no frame of the other phase.
     :return: One frame index per reference time, -1 where no frame is kept. Two reference times may keep the same
         frame when frames are missing.
     """
@@ -121,7 +127,10 @@ def select_nearest_frames(
                 within_limit = limit_us is None or candidate_offset <= limit_us
                 if within_limit and abs(int(frame_ts[near[k]]) - ref) + hysteresis_us >= candidate_offset:
                     out[k] = candidate
-        if limit_us is not None and abs(int(frame_ts[out[k]]) - ref) > limit_us:
+        limit = limit_us
+        if jump_limit_us is not None and (previous is None or out[k] != previous + step):
+            limit = jump_limit_us if limit is None else min(limit, jump_limit_us)
+        if limit is not None and abs(int(frame_ts[out[k]]) - ref) > limit:
             out[k] = -1
             previous = None
         else:

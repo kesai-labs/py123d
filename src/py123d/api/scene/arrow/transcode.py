@@ -89,10 +89,10 @@ class GridSelection(CameraSelection):
     """Keeps, per camera, the image nearest to each time of a uniform grid, with hysteresis.
 
     :param config: The period, phase (``grid_phase_us``), hysteresis and limit of the selection. Without a limit, a
-        grid time keeps an image within half the grid period, and a grid time beyond the first or last image only
-        one within half the camera's frame period, so that it does not keep an image of the other phase. (A limit of
-        half the frame period everywhere drops images of a camera half a frame period off the grid: with timing
-        jitter, the nearest image lies just beyond it.)
+        grid time keeps the image that continues the previously kept one within half the grid period, and any other
+        image (the first, the first after a gap, one beyond the last) only within half the camera's frame period, so
+        that it does not keep an image of the other phase. (A limit of half the frame period everywhere drops images
+        of a camera half a frame period off the grid: with timing jitter, the nearest image lies just beyond it.)
     """
 
     config: FrameSelectionConfig = field(default_factory=lambda: FrameSelectionConfig(mode="grid"))
@@ -107,12 +107,13 @@ class GridSelection(CameraSelection):
             grid = uniform_reference_grid(
                 int(ts[0]) - half, int(ts[-1]) + half + 1, self.config.period_us, self.config.grid_phase_us
             )
-            limit = self.config.limit_us
-            rows = select_nearest_frames(ts, grid, self.config.hysteresis_us, limit_us=half if limit is None else limit)
-            if limit is None and len(ts) > 1:
-                beyond = (grid < ts[0]) | (grid > ts[-1])
-                far = np.abs(ts[rows] - grid) > int(np.median(np.diff(ts))) // 2
-                rows[beyond & far & (rows >= 0)] = -1
+            if self.config.limit_us is not None:
+                limit, jump_limit = self.config.limit_us, None
+            else:
+                limit, jump_limit = half, int(np.median(np.diff(ts))) // 2 if len(ts) > 1 else None
+            rows = select_nearest_frames(
+                ts, grid, self.config.hysteresis_us, limit_us=limit, jump_limit_us=jump_limit
+            )
             kept[key] = np.unique(rows[rows >= 0])
         return kept
 
