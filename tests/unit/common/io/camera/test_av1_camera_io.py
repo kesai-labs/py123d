@@ -315,11 +315,15 @@ class TestGpuSessionReuse:
             assert [bytes(p) for p in a.demux(video=0) if p.size] == [bytes(p) for p in b.demux(video=0) if p.size]
 
     def test_reused_videos_do_not_start_decoder_threads(self, tmp_path):
+        import gc
         import threading
 
         reuse = VideoCodecConfig(nvenc_reuse_sessions=True)
         frames = self._smooth(12, seed=0)
         _write(tmp_path / "a.av1.mp4", frames, reuse)
+        # The count below is of the whole process: readers that earlier tests dropped without closing keep their
+        # decoder threads until the garbage collector frees them.
+        gc.collect()
         before = threading.active_count()
         writer = AV1Writer(tmp_path / "b.av1.mp4", reuse, threaded=False)
         writer.write_frame(frames[0])  # opens the mux-only stream of a reused session
