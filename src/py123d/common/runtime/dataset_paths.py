@@ -35,6 +35,7 @@ _ENV_VAR_MAP: Dict[str, str] = {
     "kitscenes_data_root": "KITSCENES_DATA_ROOT",
     "once_data_root": "ONCE_DATA_ROOT",
     "shifts_data_root": "SHIFTS_DATA_ROOT",
+    "roadwork4d_data_root": "ROADWORK4D_DATA_ROOT",
 }
 
 
@@ -80,6 +81,8 @@ class DatasetPaths:
     av2_sensor_data_root: Optional[Path] = field(default=None, repr=False)
     nuscenes_map_root: Optional[Path] = field(default=None, repr=False)
     nuscenes_sensor_root: Optional[Path] = field(default=None, repr=False)
+
+    roadwork4d_data_root: Optional[Path] = None
 
     def __post_init__(self) -> None:
         """Derive child paths from parent roots when not explicitly provided."""
@@ -159,6 +162,7 @@ class DatasetPaths:
             "truckdrive": self.truckdrive_data_root,
             "kitscenes": self.kitscenes_data_root,
             "once": self.once_data_root,
+            "roadwork4d": self.roadwork4d_data_root,
         }
         return mapping.get(dataset)
 

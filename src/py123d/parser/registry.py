@@ -6,6 +6,7 @@ from py123d.datatypes.detections.box_detection_label import (
     DefaultBoxDetectionLabel,
     register_box_detection_label,
 )
+from py123d.parser.roadwork4d.roadwork4d_labels import ROADWork4DBoxDetectionLabel as ROADWork4DBoxDetectionLabel
 
 
 @register_box_detection_label
