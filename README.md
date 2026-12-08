@@ -17,6 +17,7 @@
 **One library for autonomous driving datasets.** 123D converts raw data from Argoverse 2, nuScenes, nuPlan, KITTI-360, PandaSet, ONCE, and Waymo into a unified [Apache Arrow](https://arrow.apache.org/) format, and then gives you a single API to read cameras, lidar, HD maps, and labels across all of them.
 
 ## 📰 News
+- **2026-12-08**: Added Datasets: [ZOD](https://zod.zenseact.com/), [ONCE](https://once-for-auto-driving.github.io/), [Shifts](https://arxiv.org/abs/2107.07455), [KITScenes Multimodal](https://arxiv.org/abs/2606.02956), [NuRec](https://huggingface.co/datasets/nvidia/PhysicalAI-Autonomous-Vehicles-NuRec), and [OpenDV-YouTube](https://arxiv.org/abs/2403.09630). Updated nuReasoning to the full release.
 - **2026-09-08**: We released [`py123d_garage`](https://github.com/kesai-labs/py123d_garage), a framework for multi-dataset training of driving policies, evaluation with NAVSIM metrics, and simulation interfaces for CARLA and AlpaSim.
 - **2026-06-03**: Added Modalities: Semantics/instances for cameras (WOD-Perc., KITTI-360) and lidar (WOD-Perc., PandaSet, nuScenes) (experimental). Also added Radar (nuScenes, PAI-AV/NCore).
 - **2026-06-03**: Added Datasets: [nuReasoning](https://arxiv.org/abs/2605.31572) (experimental).
@@ -27,7 +28,7 @@
 - **Dataset download**: Fetch supported datasets from their official sources via the CLI, and optionally convert directly into the unified format.
 - **Hydra-based conversion CLI**: YAML configs to manage your data pipelines.
 - **Apache Arrow storage**: columnar, memory-mapped, zero-copy reads. Fast and memory efficient.
-- **Multiple sensor codecs**: MP4/JPEG/PNG for cameras; LAZ/Draco/Arrow IPC for lidar.
+- **Multiple sensor codecs**: MP4/AV1/JPEG/PNG for cameras; LAZ/Draco/Arrow IPC/kedec for lidar.
 - **No sensor duplication**: Converted logs reference source camera/lidar files via relative paths, so you don't store sensors twice.
 - **Unified API**: Read cameras, lidar, maps, and labels through a single interface, regardless of the source dataset.
 - **Built-in visualization**: interactive 3D viewer ([Viser](https://viser.studio/main/)), and [matplotlib](https://matplotlib.org/) plotting.
@@ -62,6 +63,14 @@ py123d-viser scene_filter=av2-sensor
 ```
 
 Open `http://localhost:8080` to browse the converted scenes interactively.
+
+## 🧰 Tools
+
+Task-specific packages built on top of 123D:
+
+- [`py123d_garage`](https://github.com/kesai-labs/py123d_garage): Framework for training End-to-end driving policies on mixture of datasets. Evaluation in open-loop and on existing closed-loop benchmarks.
+- [`py123d_flow`](https://github.com/OpenGigaflow/py123d_flow): Conversion for scenes and maps of all supported datasets to the [OpenGigaflow](https://github.com/OpenGigaflow/OpenGigaflow) simulator for multi-agent reinforcement learning.
+- [`py123d_detection`](https://github.com/kesai-labs/py123d_detection): Training and evaluation of multi-view 3D object detectors on single datasets and on mixtures.
 
 ## 🖼️ Viewer
 
@@ -218,23 +227,17 @@ Open `http://localhost:8080` to browse the converted scenes interactively.
 ## 📝 Changelog
 
 <details open>
-<summary><b>v0.8.0</b> (unreleased)</summary>
+<summary><b>v0.8.0</b> (2026-12-08)</summary>
 
-- Added [**ZOD**](https://zod.zenseact.com/) (Zenseact Open Dataset) support, from `$ZOD_DATA_ROOT` (`pip install py123d[zod]`); each subset also has a `-mini` config:
-  - **ZOD Frames** (`dataset=zod`): 100,000 logs of about 2 s with lidar and OxTS GNSS/IMU; at the keyframe one front camera image, 3D and 2D boxes (objects and traffic signs), and the ego road and lane markings.
-  - **ZOD Sequences** (`dataset=zod-sequences`): 1,473 logs of 20 s with lidar, front camera, front radar, OxTS GNSS/IMU, the car's own GNSS and its CAN signals; keyframe annotations as in Frames.
-  - **ZOD Drives** (`dataset=zod-drives`): 29 logs of about 1 to 5 min with the sensors of Sequences; no annotations.
-  - The three lidars are stored as one motion-compensated merged lidar. Added the Kannala-Brandt camera model (`KannalaBrandtCameraMetadata`, `CameraID.KBCAM_F0`). Note: the ego vehicle dimensions are an approximation; ZOD does not publish them.
-- Added [**ONCE**](https://once-for-auto-driving.github.io/) dataset support: the labelled `once_train`, `once_val` and `once_test` splits with one roof lidar, 7 cameras and 3D boxes, converted with `dataset=once` from `$ONCE_DATA_ROOT` or streamed with `dataset=once-stream` from the official Google Drive archives (`py123d-download dataset=once`). ONCE annotates boxes at 1 Hz on 2 Hz sensor frames; the parser tracks and interpolates them to 2 Hz by default (`dataset.parser.interpolate_labels=false` disables this).
-- Updated **nuReasoning** to the full release on Hugging Face ([`nureasoning/nuReasoning`](https://huggingface.co/datasets/nureasoning/nuReasoning), gated): new `nureasoning_train`, `nureasoning_val` and `nureasoning_test` splits with `dataset=nureasoning` and `dataset=nureasoning-stream`, `.tar` clip archives, and the test split with its challenge questions as a custom modality. Breaking: the downloader selects py123d split names instead of repository folders, its `keep_zip` option is now `keep_archive`, and a clip's repeated key frame is stored once.
-- Added [**KITScenes Multimodal**](https://arxiv.org/abs/2606.02956) dataset support (experimental): ego poses, 9 cameras, 7 lidars, 3 radars and per-scene Lanelet2 HD maps, plus a Hugging Face downloader and streaming conversion. Added the `PCAM_F1`, `LIDAR_FRONT_LEFT` and `LIDAR_FRONT_RIGHT` sensor IDs. Note: the ego vehicle dimensions assume a long-wheelbase BMW 7 Series G12; only the wheelbase is confirmed by the authors' publications.
-- Added [**Shifts**](https://arxiv.org/abs/2107.07455) vehicle motion prediction dataset support: ego, vehicle and pedestrian tracks, per-scene vector maps with synthesized lane boundaries, per-lane traffic light states and scene tags for the canonical `shifts_train`, `shifts_val` and `shifts_test` partitions, with `dataset=shifts` and a `dataset=shifts-stream` variant that streams the scene archives from Yandex Object Storage by HTTP range requests (`num_scenes` truncates a split).
-- Downloads no longer use the system temp directory. Streaming conversions download into `$PY123D_DATA_ROOT/.download/<dataset>` (or `$PY123D_DOWNLOAD_ROOT/<dataset>`) and delete that folder when the conversion ends, unless `keep_downloads=true`; `py123d-download` keeps archives inside the output directory until they are extracted.
-- Conversions no longer leave half-written logs behind. Logs are written to `$PY123D_DATA_ROOT/logs/.incomplete` (maps to `maps/.incomplete`) and moved into place once complete; `py123d-conversion` reports at the end whether everything completed and lists the maps and logs that did not. Maps and logs that did not complete are closed and stay in `.incomplete` for inspection, unless `keep_incomplete=false`.
+- Added datasets: [ZOD](https://zod.zenseact.com/) (Frames, Sequences, Drives), [ONCE](https://once-for-auto-driving.github.io/), [Shifts](https://arxiv.org/abs/2107.07455), [KITScenes Multimodal](https://arxiv.org/abs/2606.02956), [NuRec](https://huggingface.co/datasets/nvidia/PhysicalAI-Autonomous-Vehicles-NuRec) and [OpenDV-YouTube](https://arxiv.org/abs/2403.09630); updated nuReasoning to the full release ([#207](https://github.com/kesai-labs/py123d/pull/207), [#195](https://github.com/kesai-labs/py123d/pull/195), [#189](https://github.com/kesai-labs/py123d/pull/189), [#187](https://github.com/kesai-labs/py123d/pull/187), [#202](https://github.com/kesai-labs/py123d/pull/202), [#191](https://github.com/kesai-labs/py123d/pull/191)).
+- Added **traffic lights as a static map layer** (`MapLayer.TRAFFIC_LIGHT`) for nuPlan, nuScenes, KITTI-360, KITScenes, nuReasoning, NuRec and OpenDRIVE/CARLA maps, **2D box detections** per camera (`BoxDetections2D`) for WOD-Perception and ZOD, an optional **arrival time** per sensor row, and the Kannala-Brandt camera model ([#194](https://github.com/kesai-labs/py123d/pull/194), [#205](https://github.com/kesai-labs/py123d/pull/205), [#182](https://github.com/kesai-labs/py123d/pull/182), [#207](https://github.com/kesai-labs/py123d/pull/207)).
+- Added the **kedec** sensor codec: AV1 video for cameras and a point-cloud codec for lidar and radar, enabled with `codec=kedec`; the new `py123d-transcode` command re-encodes existing logs without the raw dataset. nuPlan and PAI-AV can also be converted directly from their release archives (`dataset=nuplan-tar`, `dataset=physical-ai-av-zip`) ([#202](https://github.com/kesai-labs/py123d/pull/202), [#209](https://github.com/kesai-labs/py123d/pull/209), [#210](https://github.com/kesai-labs/py123d/pull/210)).
+- Conversion and reading: downloads go to `$PY123D_DATA_ROOT/.download` instead of the system temp directory; logs are written to `.incomplete` and moved into place once complete; long logs and network file systems read faster ([#192](https://github.com/kesai-labs/py123d/pull/192), [#193](https://github.com/kesai-labs/py123d/pull/193), [#196](https://github.com/kesai-labs/py123d/pull/196), [#203](https://github.com/kesai-labs/py123d/pull/203)).
+- Fixes: PAI-AV ego dynamics in the ego frame, PAI-AV and NCore boxes placed at each box's own timestamp, support for the current PAI-AV release, and OpenDRIVE (CARLA) map conversion for OpenGigaflow ([#181](https://github.com/kesai-labs/py123d/pull/181), [#200](https://github.com/kesai-labs/py123d/pull/200), [#201](https://github.com/kesai-labs/py123d/pull/201), [#190](https://github.com/kesai-labs/py123d/pull/190), [#186](https://github.com/kesai-labs/py123d/pull/186), [#199](https://github.com/kesai-labs/py123d/pull/199)).
 
 </details>
 
-<details open>
+<details>
 <summary><b>v0.7.0</b> (2026-09-08)</summary>
 
 - New modalities: per-pixel **depth camera**, a **route modality** with `SceneAPI` route storage/retrieval, tracking for derived modalities, optional GNSS solution-quality / speed-accuracy fields, and ego-state pose uncertainty ([#155](https://github.com/kesai-labs/py123d/pull/155), [#173](https://github.com/kesai-labs/py123d/pull/173), [#177](https://github.com/kesai-labs/py123d/pull/177), [#170](https://github.com/kesai-labs/py123d/pull/170), [#174](https://github.com/kesai-labs/py123d/pull/174)).
