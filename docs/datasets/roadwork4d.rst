@@ -59,7 +59,7 @@ Conversion
 
 .. code-block:: bash
 
-   py123d-conversion dataset=roadwork4d 'dataset.parser.splits=[roadwork4d_cl]'
+   py123d-conversion dataset=roadwork4d 'dataset.parser.splits=[roadwork4d_eval]'
    py123d-viser scene_filter=roadwork4d_eval
 
 Use the same selection names for conversion (``dataset.parser.splits``) and
