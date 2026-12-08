@@ -9,6 +9,8 @@ parser:
   include_camera: true
   include_depth: true
   include_map: true
+  start_time_s: 5.0
+  end_time_s: 20.0
 
 log_writer_config:
   _target_: py123d.api.scene.arrow.utils.log_writer_config.LogWriterConfig

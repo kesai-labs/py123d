@@ -80,9 +80,11 @@ Each converted log belongs to one of three directories: ``roadwork4d_cl_train``,
 ``roadwork4d_e2e_only_train``, or ``roadwork4d_eval``. Broader selections combine
 those directories. Overlapping conversion selections write each snippet once.
 
-The viewer preset plays the interval from 5 s up to 20 s (75 frames at 5 Hz).
-It selects snippets with a complete window. To browse every full-length log,
-including shorter snippets, use ``py123d-viser scene_filter=all 'scene_filter.datasets=[roadwork4d]'``.
+By default the converter writes source frames from 5 s (inclusive) to 20 s
+(exclusive). A complete rollout contains 75 frames at 5 Hz, with source
+timestamps from 5.0 to 19.8 s. Shorter snippets end at their last available
+frame. The scene API and viewer use the stored rollout. For full snippets, set
+``dataset.parser.start_time_s=0 dataset.parser.end_time_s=null`` during conversion.
 
 To select individual mounted snippets, set ``dataset.parser.snippet_names=[...]``.
 Use ``dataset.parser.scenario_filter`` to further narrow a selection to a

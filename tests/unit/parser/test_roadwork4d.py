@@ -76,8 +76,8 @@ class TestROADWork4DParser:
         intrinsics = dict(fx=900, fy=900, cx=600, cy=400)
         manifest = {
             "source_fps": 5,
-            "duration_s": 0.4,
-            "n_frames": 2,
+            "duration_s": 20.2,
+            "n_frames": 101,
             "image": {"width": 1200, "height": 800},
             "cameras": {
                 "pinhole": {"intrinsics": intrinsics},
@@ -98,7 +98,7 @@ class TestROADWork4DParser:
         }
         (core / "manifest.json").write_text(json.dumps(manifest))
         frames = []
-        for i in range(2):
+        for i in range(manifest["n_frames"]):
             frames.append(
                 {
                     "frame_id": i,
@@ -123,7 +123,8 @@ class TestROADWork4DParser:
         (core / "tracks.json").write_text(json.dumps({"instances": {"3": {"category": "cone", "kind": "static"}}}))
         snippet = reader.Snippet.load(tmp_path, name)
         parser = ROADWork4DLogParser(tmp_path, name, "roadwork4d_train", False, False, False)
-        for frame, parsed in zip(snippet.frames(), parser.iter_modalities_sync(), strict=True):
+        for frame, parsed in zip(snippet.frames()[25:100], parser.iter_modalities_sync(), strict=True):
+            assert parsed.timestamp.time_us == round(frame.timestamp_s * 1e6)
             ego, boxes = parsed.modalities
             # Camera RDF -> ISO (FLU): optical forward = vehicle x, right = -y, down = -z.
             camera_to_iso = np.array([[0, 0, 1], [-1, 0, 0], [0, -1, 0]])

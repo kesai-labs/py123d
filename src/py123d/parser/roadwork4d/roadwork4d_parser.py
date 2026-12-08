@@ -65,7 +65,13 @@ class ROADWork4DParser(BaseDatasetParser):
         include_camera: bool = True,
         include_depth: bool = True,
         include_map: bool = True,
+        start_time_s: float = 5.0,
+        end_time_s: Optional[float] = 20.0,
     ) -> None:
+        if not np.isfinite(start_time_s) or start_time_s < 0:
+            raise ValueError("start_time_s must be finite and non-negative")
+        if end_time_s is not None and (not np.isfinite(end_time_s) or end_time_s <= start_time_s):
+            raise ValueError("end_time_s must be greater than start_time_s, or null for the end of the snippet")
         if not roadwork4d_data_root:
             raise ValueError("Set ROADWORK4D_DATA_ROOT to the release directory containing core/.")
         root = Path(roadwork4d_data_root)
@@ -116,7 +122,11 @@ class ROADWork4DParser(BaseDatasetParser):
                 split = "roadwork4d_cl_train"
             else:
                 split = "roadwork4d_e2e_only_train"
-            self._logs.append(ROADWork4DLogParser(root, name, split, include_camera, include_depth, include_map))
+            self._logs.append(
+                ROADWork4DLogParser(
+                    root, name, split, include_camera, include_depth, include_map, start_time_s, end_time_s
+                )
+            )
 
     def get_log_parsers(self) -> list[BaseLogParser]:
         return list(self._logs)
@@ -187,6 +197,8 @@ class ROADWork4DLogParser(BaseLogParser):
     include_camera: bool
     include_depth: bool
     include_map: bool
+    start_time_s: float = 5.0
+    end_time_s: Optional[float] = 20.0
 
     def get_log_metadata(self) -> LogMetadata:
         map_metadata = (
@@ -240,8 +252,16 @@ class ROADWork4DLogParser(BaseLogParser):
         def local_position(ecef: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
             return anchor_enu + ecef_to_enu @ (ecef - anchor_ecef)
 
-        with _camera_directory(self.root, self.name, frames, self.include_camera) as image_dir:
-            for frame in frames:
+        rollout = [
+            frame
+            for frame in frames
+            if frame.timestamp_s >= self.start_time_s
+            and (self.end_time_s is None or frame.timestamp_s < self.end_time_s)
+        ]
+        if not rollout:
+            raise ValueError(f"{self.name}: no frames in the requested rollout window")
+        with _camera_directory(self.root, self.name, rollout, self.include_camera) as image_dir:
+            for frame in rollout:
                 timestamp = Timestamp.from_us(round(frame.timestamp_s * 1e6))
                 pose = PoseSE3.from_R_t(
                     ecef_to_enu @ frame.pose_ecef[:3, :3] @ rw.M_VEHICLE_FROM_CAMERA,

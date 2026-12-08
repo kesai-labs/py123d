@@ -3,8 +3,4 @@ defaults:
   - _self_
 
 datasets: ["roadwork4d"]
-# Playback starts after 5 s of history. At 5 Hz the last frame before 20 s is at 19.8 s.
-history_duration_s: 5.0
-future_duration_s: 14.8
-timestamp_threshold_s: 15.0
 shuffle: false
