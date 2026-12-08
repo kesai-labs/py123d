@@ -37,8 +37,10 @@ Sensor Overview
 
 The log of an entry has one row per lidar scan (about 9 Hz): every scan in the entry's folder (a frame has 21, the
 keyframe scan and the ten before and after it). Each scan holds the points of all three Velodynes, each point measured at
-its own time and compensated by ZOD to the file-name time; the scan is moved with the ego poses of ``ego_motion.json``
-into the reference frame (ISO 8855, origin at the center of the rear axle) at one time per scan: ``keyframe_time`` for the keyframe scan
+its own time. ZOD compensates the scans of Sequences and Drives to the file-name time, not those of Frames (the
+``is_compensated`` flag of each scan in the info); a compensated scan is moved rigidly with the ego poses of
+``ego_motion.json``, each point of a scan that is not with the ego pose at its own time, into the reference frame
+(ISO 8855, origin at the center of the rear axle) at one time per scan: ``keyframe_time`` for the keyframe scan
 (the scan nearest to it), the file-name time plus the same offset for the others. The camera (10.1 Hz), the radar
 (about 16 Hz), the OxTS (100 Hz) and the vehicle signals keep their own times: a row holds of each the sample nearest
 to it within 50 ms (``async_conversion=true`` stores every sample). The 3D boxes belong to the keyframe row.

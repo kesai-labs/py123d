@@ -25,6 +25,7 @@ from .zod_fixtures import (
     T0_US,
     constant_velocity_pose,
     write_entry,
+    write_sequence,
     write_trainval,
     zod_object,
     zod_time_str,
@@ -90,6 +91,7 @@ def test_every_scan_is_a_sweep_and_the_keyframe_scan_is_the_one_nearest_the_keyf
         assert ego_state.timestamp == row.timestamp
         assert ego_state.imu_se3.x == pytest.approx(constant_velocity_pose(row.timestamp.time_us)[0, 3])
         assert lidar.load_kwargs["target_timestamp_us"] == row.timestamp.time_us
+        assert lidar.load_kwargs["is_compensated"] is False  # the flag of ZOD Frames
         assert lidar.start_timestamp.time_us <= row.timestamp.time_us <= lidar.end_timestamp.time_us
         assert set(lidar.metadata.keys()) == {LidarID.LIDAR_TOP, LidarID.LIDAR_SIDE_RIGHT, LidarID.LIDAR_SIDE_LEFT}
     # The keyframe image and the boxes belong to the keyframe scan (index 10) only.
@@ -128,28 +130,58 @@ def test_ego_poses_are_interpolated_and_extrapolated_at_most_100_ms():
         ego_motion.pose_at(-150_000)
 
 
-def _load(scan_path: Path, root: Path, info, target_us: int):
+def _is_compensated(info, scan_path: Path) -> bool:
+    (flag,) = [
+        f["is_compensated"] for f in info["lidar_frames"]["velodyne"] if Path(f["filepath"]).name == scan_path.name
+    ]
+    return flag
+
+
+def _load(scan_path: Path, root: Path, info, target_us: int, is_compensated=None):
     kwargs = {"target_timestamp_us": target_us, "ego_motion_path": info["ego_motion_path"]}
+    flag = _is_compensated(info, scan_path) if is_compensated is None else is_compensated
     return load_zod_point_cloud_data_from_path(
-        scan_path, root, {**kwargs, "calibration_path": info["calibration_path"]}
+        scan_path, root, {**kwargs, "calibration_path": info["calibration_path"], "is_compensated": flag}
     )
 
 
-def test_a_scan_is_moved_from_its_file_time_to_the_target_time(tmp_path: Path):
-    """ZOD stores a scan compensated to its file-name time. The ego drives at 10 m/s along x; a static point, measured
-    at any time of the scan, lands where it is at the target time in the reference frame: its world position minus the
-    ego position at the target time. Compensating each point again with its own time would move the points measured
-    57 ms before and after the file-name time 1.14 m apart."""
+@pytest.mark.parametrize("subset, compensated", [("single_frames", False), ("sequences", True)])
+def test_a_static_point_lands_where_it_is_at_the_target_time(tmp_path: Path, subset: str, compensated: bool):
+    """ZOD stores the scans of Sequences and Drives compensated to their file-name time (``is_compensated`` true), and
+    the scans of Frames not compensated: each point in the lidar frame at its own time (false). The ego drives at
+    10 m/s along x; a static point, measured at any time of the scan, lands where it is at the target time in the
+    reference frame: its world position minus the ego position at the target time. Loaded with the other flag, the
+    points measured 57 ms before and after the file-name time would land 1.14 m apart."""
     world_points = np.array([[20.0, 5.0, 0.5]] * 5 + [[-10.0, -3.0, 1.0]] * 5)
     relative_times_us = np.tile(np.array([-57_000, -20_000, 0, 30_000, 57_000]), 2)
-    info = _write_frame(tmp_path, "000001", [0, 10], world_points=world_points, relative_times_us=relative_times_us)
-    scan_path = tmp_path / "single_frames/000001/lidar_velodyne" / f"000001_india_{zod_time_str(T0_US)}.npy"
+    info = write_entry(
+        tmp_path,
+        f"{subset}/000001",
+        "000001",
+        [0, 10],
+        10,
+        world_points=world_points,
+        relative_times_us=relative_times_us,
+    )
+    scan_path = tmp_path / subset / "000001/lidar_velodyne" / f"000001_india_{zod_time_str(T0_US)}.npy"
     target_us = T0_US + KEYFRAME_OFFSET_US
+    assert _is_compensated(info, scan_path) is compensated
 
     xyz, features = _load(scan_path, tmp_path, info, target_us)
 
     assert xyz == pytest.approx(world_points - constant_velocity_pose(target_us)[:3, 3], abs=1e-4)
     assert features[LidarFeature.TIMESTAMPS.serialize()].tolist() == (T0_US + relative_times_us).tolist()
+    wrong, _ = _load(scan_path, tmp_path, info, target_us, is_compensated=not compensated)
+    assert np.ptp(wrong[:5, 0]) == pytest.approx(1.14, abs=1e-3)
+
+
+def test_the_parser_passes_the_compensation_flag_of_each_scan_to_the_loader(tmp_path: Path):
+    write_trainval(tmp_path, "frames", "full", [_write_frame(tmp_path, "000001")], [], [])
+    write_trainval(tmp_path, "sequences", "full", [write_sequence(tmp_path, "000002")], [], [])
+    for split, expected in (("zod_train", False), ("zod-sequences_train", True)):
+        (log_parser,) = ZodParser(splits=[split], zod_data_root=tmp_path).get_log_parsers()
+        lidars = [m for row in log_parser.iter_modalities_sync() for m in _of_type(row.modalities, ParsedLidar)]
+        assert len(lidars) > 0 and {lidar.load_kwargs["is_compensated"] for lidar in lidars} == {expected}
 
 
 def test_ego_returns_are_removed_in_the_lidar_frame(tmp_path: Path):

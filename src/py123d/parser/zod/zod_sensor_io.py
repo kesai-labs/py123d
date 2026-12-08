@@ -15,6 +15,7 @@ from py123d.geometry.transform import rel_to_abs_points_3d_array
 from py123d.parser.zod.utils.zod_constants import ZOD_EGO_RETURNS_BOX, ZOD_RADAR_ID
 from py123d.parser.zod.utils.zod_utils import (
     ZodEgoMotion,
+    motion_compensate_points,
     motion_compensate_scan,
     read_json,
     zod_diode_to_lidar_ids_and_channels,
@@ -40,22 +41,27 @@ def load_zod_point_cloud_data_from_path(
 ) -> Tuple[npt.NDArray[np.float32], Dict[str, np.ndarray]]:
     """Loads one ZOD lidar scan, motion compensated into the reference frame at one time.
 
-    The scan holds the points of the VLS-128 and the two VLP-16 in the VLS-128 frame, each measured at its own time
-    and compensated by ZOD to the file-name time, in Frames, Sequences and Drives alike (the ``is_compensated`` flag of
-    the info files says false for Frames). The scan is moved rigidly with the ego poses of ``ego_motion.json`` into the
-    reference frame (the 123D IMU frame, ISO 8855 at the rear axle) at ``target_timestamp_us`` (see
-    :func:`~py123d.parser.zod.utils.zod_utils.motion_compensate_scan`).
+    The scan holds the points of the VLS-128 and the two VLP-16 in the VLS-128 frame, each measured at its own time.
+    ZOD compensates the scans of Sequences and Drives to the file-name time (``is_compensated`` true in the info), not
+    those of Frames (false). A compensated scan is moved rigidly with the ego poses of ``ego_motion.json`` (see
+    :func:`~py123d.parser.zod.utils.zod_utils.motion_compensate_scan`), every point of another with the ego pose at
+    its own time (:func:`~py123d.parser.zod.utils.zod_utils.motion_compensate_points`), into the reference frame (the
+    123D IMU frame, ISO 8855 at the rear axle) at ``target_timestamp_us``.
 
     The points that hit the ego vehicle are removed as the devkit's ``LidarData.from_npy`` does by default.
 
     :param npy_path: Absolute path to ``<entry folder>/lidar_velodyne/<id>_<vehicle>_<time>.npy``.
     :param sensor_root: The ZOD data root, against which the paths in ``load_kwargs`` are resolved.
     :param load_kwargs: ``target_timestamp_us`` (time of the compensated sweep, epoch microseconds),
-        ``ego_motion_path`` and ``calibration_path`` (relative to ``sensor_root``).
+        ``is_compensated`` (the flag of the scan in the info), ``ego_motion_path`` and ``calibration_path`` (relative
+        to ``sensor_root``).
     :return: (N, 3) float32 points in the reference frame and the features ``ids`` (lidar id per point),
         ``channel`` (diode index within its lidar), ``intensity`` and ``timestamps`` (epoch microseconds).
     """
     assert load_kwargs is not None, "ZOD lidar loading needs the load kwargs written by the ZOD parser."
+    assert "is_compensated" in load_kwargs, (
+        "The ZOD load kwargs lack is_compensated: logs that store ZOD lidar as file paths must be converted again."
+    )
     npy_path = Path(npy_path)
     sensor_root = Path(sensor_root)
     scan = np.load(npy_path)
@@ -65,13 +71,18 @@ def load_zod_point_cloud_data_from_path(
 
     scan_timestamp_us = zod_scan_time_us(npy_path)
     point_timestamps_us = scan_timestamp_us + scan["timestamp"].astype(np.int64)
-    points_ego = motion_compensate_scan(
-        points_lidar=np.stack([scan["x"], scan["y"], scan["z"]], axis=-1),
-        lidar_to_ego=_load_lidar_to_ego(sensor_root / load_kwargs["calibration_path"]),
-        ego_motion=_load_ego_motion(sensor_root / load_kwargs["ego_motion_path"]),
-        scan_timestamp_us=scan_timestamp_us,
-        target_timestamp_us=int(load_kwargs["target_timestamp_us"]),
-    )
+    points_lidar = np.stack([scan["x"], scan["y"], scan["z"]], axis=-1)
+    lidar_to_ego = _load_lidar_to_ego(sensor_root / load_kwargs["calibration_path"])
+    ego_motion = _load_ego_motion(sensor_root / load_kwargs["ego_motion_path"])
+    target_timestamp_us = int(load_kwargs["target_timestamp_us"])
+    if load_kwargs["is_compensated"]:
+        points_ego = motion_compensate_scan(
+            points_lidar, lidar_to_ego, ego_motion, scan_timestamp_us, target_timestamp_us
+        )
+    else:
+        points_ego = motion_compensate_points(
+            points_lidar, point_timestamps_us, lidar_to_ego, ego_motion, target_timestamp_us
+        )
 
     lidar_ids, channels = zod_diode_to_lidar_ids_and_channels(scan["diode_index"])
     point_cloud_features = {

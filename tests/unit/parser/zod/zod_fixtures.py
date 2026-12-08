@@ -64,13 +64,15 @@ def make_scan(
     scan_time_us: int,
     world_points: np.ndarray,
     relative_times_us: np.ndarray,
+    compensated: bool,
     pose_fn: Callable[[int], np.ndarray] = constant_velocity_pose,
 ) -> np.ndarray:
-    """A scan measuring static world points, as ZOD stores scans: each point measured at its own time and compensated
-    to the scan's file-name time (in the lidar frame at that time)."""
+    """A scan measuring static world points, each at its own time, as ZOD stores scans: ``compensated`` (Sequences and
+    Drives), every point in the lidar frame at the scan's file-name time; not (Frames), every point in the lidar frame
+    at its own time."""
     scan = np.zeros(len(world_points), dtype=NPY_DTYPE)
-    lidar_to_world = pose_fn(scan_time_us) @ LIDAR_TO_EGO
-    for i, point in enumerate(world_points):
+    for i, (point, relative_time_us) in enumerate(zip(world_points, relative_times_us)):
+        lidar_to_world = pose_fn(scan_time_us + (0 if compensated else int(relative_time_us))) @ LIDAR_TO_EGO
         scan[i]["x"], scan[i]["y"], scan[i]["z"] = (np.linalg.inv(lidar_to_world) @ np.append(point, 1.0))[:3]
     scan["timestamp"] = relative_times_us
     scan["intensity"] = 100
@@ -95,11 +97,13 @@ def write_entry(
     world_points: Optional[np.ndarray] = None,
     relative_times_us: Optional[np.ndarray] = None,
     write_lidar: bool = True,
+    compensated: Optional[bool] = None,
 ) -> Dict:
     """Writes one frame, sequence or drive folder and returns its info (as in ``trainval-<subset>-<version>.json``).
 
     ``annotations`` holds the content of further annotation projects (``ego_road``, ``lane_markings``, ...) besides
-    ``object_detection`` (``objects``).
+    ``object_detection`` (``objects``). ``compensated`` is the ``is_compensated`` flag of the scans, by default as in
+    ZOD: false in Frames (``single_frames/...``), true in Sequences and Drives.
 
     Scan ``k`` has the file-name time ``T0 + k * SCAN_PERIOD_US``; the ego motion has a pose at every scan time, every
     image time and the keyframe time, of an ego driving at 10 m/s.
@@ -122,15 +126,17 @@ def write_entry(
     for project, content in projects.items():
         _write_json(folder / "annotations" / f"{project}.json", content)
 
+    if compensated is None:
+        compensated = not entry_dir.startswith("single_frames")
+    scan_paths = [f"{entry_dir}/lidar_velodyne/{entry_id}_india_{zod_time_str(t)}.npy" for t in scan_times_us]
     if world_points is None:
         world_points = np.array([[20.0, 5.0, 0.5], [-10.0, -3.0, 1.0], [5.0, 30.0, 2.0]])
     if relative_times_us is None:
         relative_times_us = np.linspace(-50_000, 50_000, len(world_points)).astype(np.int64)
     if write_lidar:
         (folder / "lidar_velodyne").mkdir(parents=True, exist_ok=True)
-        for scan_time_us in scan_times_us:
-            path = folder / "lidar_velodyne" / f"{entry_id}_india_{zod_time_str(scan_time_us)}.npy"
-            np.save(path, make_scan(scan_time_us, world_points, relative_times_us))
+        for scan_time_us, scan_path in zip(scan_times_us, scan_paths):
+            np.save(root / scan_path, make_scan(scan_time_us, world_points, relative_times_us, compensated))
     for time_us in image_times_us:
         path = folder / "camera_front_blur" / f"{entry_id}_india_{zod_time_str(time_us)}.jpg"
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -147,6 +153,12 @@ def write_entry(
         },
         "oxts_path": f"{entry_dir}/oxts.hdf5",
         "vehicle_data_path": f"{entry_dir}/vehicle_data.hdf5",
+        "lidar_frames": {
+            "velodyne": [
+                {"filepath": path, "time": zod_time_str(t), "is_compensated": compensated}
+                for path, t in zip(scan_paths, scan_times_us)
+            ]
+        },
     }
 
 

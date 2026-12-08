@@ -81,6 +81,7 @@ class ZodLogEntry:
     calibration_path: str
     ego_motion_path: str
     lidar_dir: str
+    lidar_is_compensated: Dict[str, bool]  # the is_compensated flag of each scan, by file name
     camera_dir: str
     annotation_paths: Dict[str, str]
     metadata_path: Optional[str]
@@ -228,6 +229,7 @@ class ZodLogParser(BaseLogParser):
                     timestamp=Timestamp.from_us(int(sweep_time_us)),
                 )
             )
+            assert scan_path.name in entry.lidar_is_compensated, f"{scan_path.name} is not among the info's scans."
             # The points of a scan are stored in time order: the first and last give the sweep window.
             relative_times_us = np.load(scan_path, mmap_mode="r")["timestamp"]
             lidars.append(
@@ -239,6 +241,7 @@ class ZodLogParser(BaseLogParser):
                     relative_path=str(scan_path.relative_to(root)),
                     load_kwargs={
                         "target_timestamp_us": int(sweep_time_us),
+                        "is_compensated": entry.lidar_is_compensated[scan_path.name],
                         "ego_motion_path": entry.ego_motion_path,
                         "calibration_path": entry.calibration_path,
                     },
@@ -397,6 +400,10 @@ def _log_entry_from_info(info: Dict, split: str) -> ZodLogEntry:
         calibration_path=str(info["calibration_path"]),
         ego_motion_path=str(info["ego_motion_path"]),
         lidar_dir=str(entry_dir / "lidar_velodyne"),
+        lidar_is_compensated={
+            Path(frame["filepath"]).name: bool(frame["is_compensated"])
+            for frame in (info.get("lidar_frames") or {}).get("velodyne", [])
+        },
         camera_dir=str(entry_dir / ZOD_CAMERA_DIR),
         annotation_paths={
             project: str(annotation["filepath"]) for project, annotation in (info.get("annotations") or {}).items()

@@ -178,11 +178,10 @@ def motion_compensate_scan(
     scan_timestamp_us: int,
     target_timestamp_us: int,
 ) -> npt.NDArray[np.float64]:
-    """Moves the points of a ZOD scan from the lidar frame at its file-name time into the reference frame at
-    ``target_timestamp_us``.
+    """Moves the points of a ZOD scan compensated to its file-name time (``is_compensated`` true: Sequences and Drives)
+    from the lidar frame at that time into the reference frame at ``target_timestamp_us``.
 
-    ZOD stores every scan already compensated to its file-name time, so the whole scan moves rigidly, as the devkit's
-    ``motion_compensate_scanwise`` does (the devkit never compensates the points one by one): a point ``p`` becomes
+    The whole scan moves rigidly, as the devkit's ``motion_compensate_scanwise`` does: a point ``p`` becomes
     ``inv(T(target)) @ T(scan) @ T_lidar_to_ego @ p``, with ``T`` the ego poses. Unlike the devkit, the result stays in
     the reference frame.
 
@@ -193,6 +192,29 @@ def motion_compensate_scan(
         np.linalg.inv(ego_motion.pose_at(target_timestamp_us)) @ ego_motion.pose_at(scan_timestamp_us) @ lidar_to_ego
     )
     return points_lidar @ transform[:3, :3].T + transform[:3, 3]
+
+
+def motion_compensate_points(
+    points_lidar: npt.NDArray[np.floating],
+    point_timestamps_us: npt.NDArray[np.int64],
+    lidar_to_ego: npt.NDArray[np.float64],
+    ego_motion: ZodEgoMotion,
+    target_timestamp_us: int,
+) -> npt.NDArray[np.float64]:
+    """Moves the points of a ZOD scan that is not compensated (``is_compensated`` false: Frames), each in the lidar
+    frame at its own time, into the reference frame at ``target_timestamp_us``.
+
+    Pointwise compensation as the devkit's ``motion_compensate_pointwise``: a point ``p`` measured at time ``t``
+    becomes ``inv(T(target)) @ T(t) @ T_lidar_to_ego @ p``, with ``T`` the ego poses. Unlike the devkit, the result
+    stays in the reference frame.
+
+    :return: (N, 3) float64 points in the reference frame at the target time.
+    """
+    points_lidar = np.asarray(points_lidar, dtype=np.float64)
+    unique_timestamps_us, inverse = np.unique(np.asarray(point_timestamps_us, dtype=np.int64), return_inverse=True)
+    target_inverse = np.linalg.inv(ego_motion.pose_at(target_timestamp_us))
+    transforms = target_inverse[None] @ ego_motion.poses_at(unique_timestamps_us) @ lidar_to_ego[None]
+    return np.einsum("nij,nj->ni", transforms[inverse, :3, :3], points_lidar) + transforms[inverse, :3, 3]
 
 
 def zod_objects_to_boxes(
