@@ -7,23 +7,23 @@ import numpy.typing as npt
 import pyarrow as pa
 
 from py123d.api.scene.arrow.modalities.arrow_base import ArrowBaseModalityReader, ArrowBaseModalityWriter
+from py123d.api.scene.arrow.modalities.utils import (
+    ARRIVAL_TIME_FIELD,
+    add_arrival_time_to_row,
+    get_arrival_time_field,
+    read_arrival_time_column,
+    read_arrival_timestamp,
+)
 from py123d.api.utils.arrow_metadata_utils import add_metadata_to_arrow_schema
-from py123d.common.io.lidar.draco_lidar_io import (
-    encode_point_cloud_as_draco_binary,
-    is_draco_binary,
-    load_point_cloud_from_draco_binary,
-)
-from py123d.common.io.lidar.ipc_lidar_io import (
-    encode_point_cloud_as_ipc_binary,
-    is_ipc_binary,
-    load_point_cloud_from_ipc_binary,
-)
-from py123d.common.io.lidar.laz_lidar_io import (
-    encode_point_cloud_as_laz_binary,
-    is_laz_binary,
-    load_point_cloud_from_laz_binary,
-)
 from py123d.common.io.lidar.point_cloud_codec_config import PointCloudCodecConfig
+from py123d.common.io.lidar.point_cloud_codec_registry import (
+    CODEC_METADATA_KEY,
+    decode_point_cloud,
+    encode_codec_metadata,
+    encode_point_cloud,
+    point_cloud_codec_metadata,
+    point_cloud_codec_names,
+)
 from py123d.common.io.radar.path_radar_io import load_radar_point_cloud_data_from_path
 from py123d.datatypes.metadata.log_metadata import LogMetadata
 from py123d.datatypes.modalities.base_modality import BaseModality, BaseModalityMetadata
@@ -39,7 +39,7 @@ class ArrowRadarWriter(ArrowBaseModalityWriter):
         metadata: Union[RadarMetadata, RadarMergedMetadata],
         log_metadata: LogMetadata,
         radar_store_option: Literal["path", "binary"],
-        radar_codec: Optional[Literal["laz", "draco", "ipc_zstd", "ipc_lz4", "ipc"]],
+        radar_codec: Optional[str],
         ipc_compression: Optional[Literal["lz4", "zstd"]] = None,
         ipc_compression_level: Optional[int] = None,
         radar_codec_config: Optional[PointCloudCodecConfig] = None,
@@ -48,6 +48,8 @@ class ArrowRadarWriter(ArrowBaseModalityWriter):
             f"Expected RadarMetadata or RadarMergedMetadata, got {type(metadata)}"
         )
         assert radar_store_option in {"path", "binary"}, f"Unsupported radar store option: {radar_store_option}"
+        if radar_store_option == "binary":
+            assert radar_codec in point_cloud_codec_names("radar"), f"Unsupported radar codec: {radar_codec}"
 
         self._modality_metadata = metadata
         self._modality_key = metadata.modality_key
@@ -71,7 +73,12 @@ class ArrowRadarWriter(ArrowBaseModalityWriter):
         else:
             raise ValueError(f"Unsupported radar store option: {radar_store_option}")
 
+        if metadata.has_arrival_time:
+            schema_list.append(get_arrival_time_field(metadata.modality_key))
         schema = add_metadata_to_arrow_schema(pa.schema(schema_list), metadata)
+        if radar_store_option == "binary" and radar_codec == "kedec":
+            description = point_cloud_codec_metadata(radar_codec, self._radar_codec_config)
+            schema = schema.with_metadata({**schema.metadata, CODEC_METADATA_KEY: encode_codec_metadata(description)})
         super().__init__(
             file_path=file_path,
             schema=schema,
@@ -100,6 +107,7 @@ class ArrowRadarWriter(ArrowBaseModalityWriter):
             data_binary = self._prepare_radar_data(modality)
             batch[f"{self._modality_key}.data"] = [data_binary]
 
+        add_arrival_time_to_row(batch, self._modality_metadata, modality)
         self.write_batch(batch)
 
     def _prepare_radar_data(self, modality: Union[ParsedRadar, Radar]) -> Optional[bytes]:
@@ -136,20 +144,10 @@ class ArrowRadarWriter(ArrowBaseModalityWriter):
         if point_cloud_3d is None:
             return None
 
-        codec = self._radar_codec
-        config = self._radar_codec_config
-        if codec == "draco":
-            return encode_point_cloud_as_draco_binary(point_cloud_3d, point_cloud_features, config=config)
-        elif codec == "laz":
-            return encode_point_cloud_as_laz_binary(point_cloud_3d, point_cloud_features, config=config)
-        elif codec == "ipc":
-            return encode_point_cloud_as_ipc_binary(point_cloud_3d, point_cloud_features, codec=None)
-        elif codec == "ipc_zstd":
-            return encode_point_cloud_as_ipc_binary(point_cloud_3d, point_cloud_features, codec="zstd")
-        elif codec == "ipc_lz4":
-            return encode_point_cloud_as_ipc_binary(point_cloud_3d, point_cloud_features, codec="lz4")
-        else:
-            raise NotImplementedError(f"Unsupported radar codec: {codec}")
+        assert self._radar_codec is not None, "The binary store option requires a radar codec."
+        return encode_point_cloud(
+            self._radar_codec, point_cloud_3d, point_cloud_features, config=self._radar_codec_config
+        )
 
 
 # ------------------------------------------------------------------------------------------------------------------
@@ -191,6 +189,8 @@ class ArrowRadarReader(ArrowBaseModalityReader):
         **kwargs,
     ) -> Optional[Any]:
         """For radar reader, we only support reading the full point cloud data column as binary or path."""
+        if column == ARRIVAL_TIME_FIELD:
+            return read_arrival_time_column(table, index, metadata.modality_key, deserialize)
         assert isinstance(metadata, (RadarMetadata, RadarMergedMetadata))
         full_column_name = f"{metadata.modality_key}.{column}"
         column_at_iteration: Optional[Any] = None
@@ -233,6 +233,7 @@ def _deserialize_radar(
     if timestamp_us is None:
         return None
     timestamp = Timestamp.from_us(timestamp_us)
+    arrival_timestamp = read_arrival_timestamp(arrow_table, index, modality_key)
 
     if data_col in arrow_table.schema.names:
         radar_data = arrow_table[data_col][index].as_py()
@@ -252,6 +253,7 @@ def _deserialize_radar(
                 metadata=radar_metadatas[radar_id],
                 point_cloud_3d=point_cloud_3d,
                 point_cloud_features=point_cloud_feature,
+                arrival_timestamp=arrival_timestamp,
             )
         if point_cloud_feature is not None and RadarFeature.IDS.serialize() in point_cloud_feature:
             mask = point_cloud_feature[RadarFeature.IDS.serialize()] == int(radar_id.value)
@@ -262,6 +264,7 @@ def _deserialize_radar(
                 metadata=radar_metadatas[radar_id],
                 point_cloud_3d=point_cloud_3d,
                 point_cloud_features=point_cloud_feature,
+                arrival_timestamp=arrival_timestamp,
             )
         return None
 
@@ -270,6 +273,7 @@ def _deserialize_radar(
         metadata=RadarMergedMetadata(radar_metadata_dict=radar_metadatas),
         point_cloud_3d=point_cloud_3d,
         point_cloud_features=point_cloud_feature,
+        arrival_timestamp=arrival_timestamp,
     )
 
 
@@ -308,11 +312,4 @@ def _deserialize_pcs(
 
 def _decode_radar_binary(blob: bytes) -> Tuple[npt.NDArray[np.float32], Optional[Dict[str, npt.NDArray]]]:
     """Auto-detect codec and decode a radar binary blob into xyz + features."""
-    if is_draco_binary(blob):
-        return load_point_cloud_from_draco_binary(blob)
-    elif is_laz_binary(blob):
-        return load_point_cloud_from_laz_binary(blob)
-    elif is_ipc_binary(blob):
-        return load_point_cloud_from_ipc_binary(blob)
-    else:
-        raise ValueError("Unknown radar binary format (not Draco, LAZ, or IPC).")
+    return decode_point_cloud(blob)

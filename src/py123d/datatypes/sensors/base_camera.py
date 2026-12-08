@@ -49,6 +49,9 @@ class CameraModel(SerialIntEnum):
     FTHETA = 2
     """F-theta polynomial camera model."""
 
+    KANNALA_BRANDT = 3
+    """Kannala-Brandt (equidistant fisheye) camera model, as OpenCV's fisheye module."""
+
 
 class CameraID(SerialIntEnum):
     """Enumeration of camera IDs. These are unique within a sensor rig and can be used as modality IDs for camera metadata."""
@@ -58,6 +61,9 @@ class CameraID(SerialIntEnum):
 
     PCAM_F0 = 0
     """Front pinhole camera."""
+
+    PCAM_F1 = 23
+    """Second front pinhole camera, e.g. a high-resolution camera next to a surround-view ring."""
 
     PCAM_B0 = 1
     """Back pinhole camera."""
@@ -131,9 +137,16 @@ class CameraID(SerialIntEnum):
     FTCAM_R2 = 22
     """Right F-theta camera, third from front to back."""
 
+    # Kannala-Brandt cameras
+    # ------------------------------------------------------------------------------------------------------------------
+
+    KBCAM_F0 = 24
+    """Front Kannala-Brandt camera."""
+
 
 ALL_PINHOLE_CAMERA_IDS = [
     CameraID.PCAM_F0,
+    CameraID.PCAM_F1,
     CameraID.PCAM_B0,
     CameraID.PCAM_L0,
     CameraID.PCAM_L1,
@@ -162,6 +175,10 @@ ALL_FTHETA_CAMERA_IDS = [
     CameraID.FTCAM_R0,
     CameraID.FTCAM_R1,
     CameraID.FTCAM_R2,
+]
+
+ALL_KANNALA_BRANDT_CAMERA_IDS = [
+    CameraID.KBCAM_F0,
 ]
 
 # ---------------------------------------------------------------------------
@@ -233,6 +250,13 @@ class BaseCameraMetadata(BaseModalityMetadata, abc.ABC):
         """The height of the camera image in pixels."""
 
     @property
+    def time_offset_us(self) -> int:
+        """Microseconds from a frame's stored timestamp to the moment its image represents, e.g. a rolling shutter's
+        mid-exposure. A null ``camera_to_global_se3`` is composed from the ego pose at the timestamp plus this offset.
+        Defaults to 0."""
+        return 0
+
+    @property
     def channel_type(self) -> CameraChannelType:
         """The channel type of the camera image. Defaults to RGB."""
         return CameraChannelType.RGB
@@ -302,7 +326,7 @@ class BaseCameraMetadata(BaseModalityMetadata, abc.ABC):
 class Camera(BaseModality):
     """A camera observation: image, extrinsic pose, timestamp, and model-specific metadata."""
 
-    __slots__ = ("_metadata", "_image", "_camera_to_global_se3", "_timestamp", "_exposure_factor")
+    __slots__ = ("_metadata", "_image", "_camera_to_global_se3", "_timestamp", "_exposure_factor", "_arrival_timestamp")
 
     def __init__(
         self,
@@ -311,6 +335,7 @@ class Camera(BaseModality):
         camera_to_global_se3: PoseSE3,
         timestamp: Timestamp,
         exposure_factor: Optional[float] = None,
+        arrival_timestamp: Optional[Timestamp] = None,
     ) -> None:
         """Initialize a Camera instance.
 
@@ -320,12 +345,15 @@ class Camera(BaseModality):
         :param timestamp: The timestamp of the image capture.
         :param exposure_factor: Per-frame exposure normalization gain applied upstream of
             the stored image, if known (see :attr:`exposure_factor`).
+        :param arrival_timestamp: Optional time the recording system received the measurement
+            (see :attr:`~py123d.datatypes.BaseModality.arrival_timestamp`).
         """
         self._metadata = metadata
         self._image = image
         self._camera_to_global_se3 = camera_to_global_se3
         self._timestamp = timestamp
         self._exposure_factor = exposure_factor
+        self._arrival_timestamp = arrival_timestamp
 
     @property
     def timestamp(self) -> Timestamp:
@@ -346,6 +374,11 @@ class Camera(BaseModality):
     def metadata(self) -> BaseCameraMetadata:
         """The :class:`BaseCameraMetadata` associated with the camera."""
         return self._metadata
+
+    @property
+    def arrival_timestamp(self) -> Optional[Timestamp]:
+        """The time the recording system received this measurement, if recorded."""
+        return self._arrival_timestamp
 
     @property
     def image(self) -> npt.NDArray[np.uint8]:

@@ -7,6 +7,7 @@ from typing import Dict, Iterator, List, Optional, Tuple, Union
 import cv2
 import numpy as np
 import pandas as pd
+from scipy.spatial.transform import Rotation, Slerp
 
 from py123d.datatypes import (
     BoxDetectionAttributes,
@@ -52,7 +53,7 @@ from py123d.parser.physical_ai_av.utils.physical_ai_av_helper import (
 from py123d.parser.registry import PhysicalAIAVBoxDetectionLabel
 
 # Per the PAIAV wiki (https://github.com/NVlabs/physical_ai_av/wiki/3.-Sensor-Details):
-# `reference_timestamp` marks the start of the 360° sweep and a complete rotation takes 100ms.
+# the LiDAR spin start timestamp marks the beginning of the 360° sweep and a complete rotation takes 100ms.
 _LIDAR_SPIN_DURATION_US = 100_000
 
 
@@ -92,6 +93,10 @@ class PhysicalAIAVParser(BaseDatasetParser):
         (i.e. the calibration parquet for that chunk exists).
         """
         clip_index = pd.read_parquet(self._data_root / "clip_index.parquet")
+        if "split" not in clip_index.columns:
+            # Current dataset revisions keep the split in splits/default.parquet (index clip_id, column split).
+            splits = pd.read_parquet(self._data_root / "splits" / "default.parquet", columns=["split"])
+            clip_index = clip_index.join(splits, how="inner")
         available_chunks = self._discover_available_chunks()
         entries: List[Tuple[str, int, str]] = []
         for split in self._splits:
@@ -163,6 +168,34 @@ class PhysicalAIAVLogParser(BaseLogParser):
         """Path to the regular (raw) egomotion file — higher rate, includes velocity/acceleration."""
         return self._data_root / "labels" / "egomotion" / f"{self._clip_id}.egomotion.parquet"
 
+    def _read_lidar_timestamps(self, lidar_path: Path) -> np.ndarray:
+        """Read lidar timestamps with schema fallback across dataset revisions.
+
+        Older snapshots expose `reference_timestamp`, while newer snapshots expose
+        `spin_start_timestamp`. Some variants may expose `timestamp`.
+        """
+        candidate_columns = ("reference_timestamp", "spin_start_timestamp", "timestamp")
+
+        for col in candidate_columns:
+            try:
+                lidar_df = pd.read_parquet(lidar_path, columns=[col])
+                if col in lidar_df.columns:
+                    return lidar_df[col].to_numpy(dtype=np.int64)
+            except Exception:
+                continue
+
+        # Fallback to full read to provide a clear error message with available columns.
+        lidar_df = pd.read_parquet(lidar_path)
+        for col in candidate_columns:
+            if col in lidar_df.columns:
+                return lidar_df[col].to_numpy(dtype=np.int64)
+
+        available = ", ".join(str(c) for c in lidar_df.columns.tolist())
+        raise ValueError(
+            f"No lidar timestamp column found in {lidar_path}. "
+            f"Expected one of {candidate_columns}. Available columns: [{available}]"
+        )
+
     def iter_modalities_sync(self) -> Iterator[ModalitiesSync]:
         """Inherited, see superclass."""
         ego_metadata = _get_ego_state_metadata(self._data_root, self._clip_id, self._chunk)
@@ -182,8 +215,7 @@ class PhysicalAIAVLogParser(BaseLogParser):
 
         # 2. Load LiDAR timestamps
         lidar_path = self._data_root / "lidar" / "lidar_top_360fov" / f"{self._clip_id}.lidar_top_360fov.parquet"
-        lidar_df = pd.read_parquet(lidar_path, columns=["reference_timestamp"])
-        lidar_timestamps = lidar_df["reference_timestamp"].to_numpy(dtype=np.int64)
+        lidar_timestamps = self._read_lidar_timestamps(lidar_path)
 
         # 3. Load camera timestamps
         cam_timestamps: Dict[str, np.ndarray] = {}
@@ -296,11 +328,7 @@ class PhysicalAIAVLogParser(BaseLogParser):
             ego_pose = quat_scalar_last_to_pose_se3(
                 qx=row["qx"], qy=row["qy"], qz=row["qz"], qw=row["qw"], x=row["x"], y=row["y"], z=row["z"]
             )
-            dynamic_state = DynamicStateSE3(
-                velocity=Vector3D(x=row["vx"], y=row["vy"], z=row["vz"]),
-                acceleration=Vector3D(x=row["ax"], y=row["ay"], z=row["az"]),
-                angular_velocity=Vector3D(x=0.0, y=0.0, z=0.0),
-            )
+            dynamic_state = _dynamic_state_in_ego_frame(row, ego_pose)
             yield EgoStateSE3.from_imu(
                 imu_se3=ego_pose,
                 metadata=metadata,
@@ -325,8 +353,7 @@ class PhysicalAIAVLogParser(BaseLogParser):
         ego_timestamps = ego_df["timestamp"].to_numpy(dtype=np.int64)
 
         lidar_path = self._data_root / "lidar" / "lidar_top_360fov" / f"{self._clip_id}.lidar_top_360fov.parquet"
-        lidar_df = pd.read_parquet(lidar_path, columns=["reference_timestamp"])
-        lidar_timestamps = lidar_df["reference_timestamp"].to_numpy(dtype=np.int64)
+        lidar_timestamps = self._read_lidar_timestamps(lidar_path)
         obs_timestamps = obstacle_df["timestamp_us"].to_numpy()
 
         for lidar_ts in lidar_timestamps:
@@ -346,10 +373,10 @@ class PhysicalAIAVLogParser(BaseLogParser):
     def _iter_lidar(self, metadata: LidarMergedMetadata) -> Iterator[ParsedLidar]:
         """Yields all LiDAR spins at native rate (~10Hz)."""
         lidar_path = self._data_root / "lidar" / "lidar_top_360fov" / f"{self._clip_id}.lidar_top_360fov.parquet"
-        lidar_df = pd.read_parquet(lidar_path, columns=["reference_timestamp"])
+        lidar_timestamps = self._read_lidar_timestamps(lidar_path)
 
-        for spin_idx, row in lidar_df.iterrows():
-            ts = int(row["reference_timestamp"])
+        for spin_idx, ts in enumerate(lidar_timestamps):
+            ts = int(ts)
             yield ParsedLidar(
                 metadata=metadata,
                 start_timestamp=Timestamp.from_us(ts),
@@ -368,10 +395,10 @@ class PhysicalAIAVLogParser(BaseLogParser):
             return
 
         lidar_path = self._data_root / "lidar" / "lidar_top_360fov" / f"{self._clip_id}.lidar_top_360fov.parquet"
-        lidar_df = pd.read_parquet(lidar_path, columns=["reference_timestamp"])
+        lidar_timestamps = self._read_lidar_timestamps(lidar_path)
 
-        for _, row in lidar_df.iterrows():
-            ts = int(row["reference_timestamp"])
+        for ts in lidar_timestamps:
+            ts = int(ts)
             yield ParsedRadar(
                 metadata=radar_metadata,
                 timestamp=Timestamp.from_us(ts),
@@ -636,6 +663,26 @@ def _get_radar_metadata_and_paths(
 # ------------------------------------------------------------------------------------------------------------------
 
 
+def _dynamic_state_in_ego_frame(row: pd.Series, ego_pose: PoseSE3) -> DynamicStateSE3:
+    """Build the dynamic state of one egomotion row.
+
+    The egomotion table gives velocity and acceleration in the same frame as the pose, while
+    :class:`DynamicStateSE3` declares them in the ego frame, so both are rotated by the pose.
+
+    :param row: One row of the egomotion table.
+    :param ego_pose: The row's pose, ego frame to odometry frame.
+    :return: The dynamic state, velocity and acceleration in the ego frame.
+    """
+    rotation = ego_pose.rotation_matrix
+    velocity = rotation.T @ np.array([row["vx"], row["vy"], row["vz"]], dtype=np.float64)
+    acceleration = rotation.T @ np.array([row["ax"], row["ay"], row["az"]], dtype=np.float64)
+    return DynamicStateSE3(
+        velocity=Vector3D.from_array(velocity),
+        acceleration=Vector3D.from_array(acceleration),
+        angular_velocity=Vector3D(x=0.0, y=0.0, z=0.0),
+    )
+
+
 def _extract_ego_state(
     ego_df: pd.DataFrame,
     ego_timestamps: np.ndarray,
@@ -655,11 +702,7 @@ def _extract_ego_state(
         y=row["y"],
         z=row["z"],
     )
-    dynamic_state = DynamicStateSE3(
-        velocity=Vector3D(x=row["vx"], y=row["vy"], z=row["vz"]),
-        acceleration=Vector3D(x=row["ax"], y=row["ay"], z=row["az"]),
-        angular_velocity=Vector3D(x=0.0, y=0.0, z=0.0),
-    )
+    dynamic_state = _dynamic_state_in_ego_frame(row, ego_pose)
     return EgoStateSE3.from_imu(
         imu_se3=ego_pose,
         metadata=metadata,
@@ -705,6 +748,17 @@ def _extract_box_detections(
     return _build_box_detections(group_df, sweep_start, ego_df, ego_timestamps, ego_metadata, metadata)
 
 
+def _ego_pose_at(ego_df: pd.DataFrame, ego_timestamps: np.ndarray, timestamp_us: int) -> PoseSE3:
+    """The ego pose at ``timestamp_us``, between the two egomotion rows around it (position linear, rotation slerp)."""
+    i = int(np.clip(np.searchsorted(ego_timestamps, timestamp_us), 1, len(ego_timestamps) - 1))
+    before, after = ego_df.iloc[i - 1], ego_df.iloc[i]
+    alpha = float(np.clip((timestamp_us - ego_timestamps[i - 1]) / (ego_timestamps[i] - ego_timestamps[i - 1]), 0, 1))
+    quats = [[row["qx"], row["qy"], row["qz"], row["qw"]] for row in (before, after)]
+    qx, qy, qz, qw = Slerp([0.0, 1.0], Rotation.from_quat(quats))(alpha).as_quat()
+    x, y, z = ((1 - alpha) * before[axis] + alpha * after[axis] for axis in ("x", "y", "z"))
+    return quat_scalar_last_to_pose_se3(qx=qx, qy=qy, qz=qz, qw=qw, x=x, y=y, z=z)
+
+
 def _build_box_detections(
     group_df: pd.DataFrame,
     timestamp_us: int,
@@ -715,8 +769,8 @@ def _build_box_detections(
 ) -> BoxDetectionsSE3:
     """Build BoxDetectionsSE3 from a group of obstacle detections at one timestamp.
 
-    Each detection is transformed from the ego frame at the detection's own timestamp
-    to the global frame, using the closest ego pose to that detection's timestamp.
+    Each detection is transformed from the ego frame at the timestamp of its reference frame
+    to the global frame, using the ego pose at that timestamp.
     """
     timestamp = Timestamp.from_us(timestamp_us)
     num_dets = len(group_df)
@@ -755,25 +809,12 @@ def _build_box_detections(
         det_labels.append(label)
         det_tokens.append(str(det_row["track_id"]))
 
-    # NOTE @DanielDauner: PAI-AV is somewhat ambiguous about how to reference boxes and ego poses.
-    # We tried start lidar sweep, end lidar sweep and the detection timestamp itself.
-    # The best visual alignment is using the end sweep ego pose.
-
-    # Transform each detection from ego frame (at detection's own timestamp) to global
-    ego_idx = find_closest_index(ego_timestamps, timestamp_us + _LIDAR_SPIN_DURATION_US)
-    ego_row = ego_df.iloc[ego_idx]
-    ego_pose = quat_scalar_last_to_pose_se3(
-        qx=ego_row["qx"],
-        qy=ego_row["qy"],
-        qz=ego_row["qz"],
-        qw=ego_row["qw"],
-        x=ego_row["x"],
-        y=ego_row["y"],
-        z=ego_row["z"],
-    )
-    for det_idx in range(num_dets):
+    # Each detection is given in the rig frame at its ``reference_frame_timestamp_us`` (the same convention as
+    # ncore.data.CuboidTrackObservation): the time the lidar scanned the object. With the ego pose of the sweep end
+    # instead, every box is shifted by the ego motion in between, and fewer lidar points lie inside it.
+    for det_idx, reference_timestamp_us in enumerate(group_df["reference_frame_timestamp_us"].to_numpy(dtype=np.int64)):
         det_state[det_idx, BoundingBoxSE3Index.SE3] = rel_to_abs_se3_array(
-            origin=ego_pose,
+            origin=_ego_pose_at(ego_df, ego_timestamps, int(reference_timestamp_us)),
             pose_se3_array=det_state[det_idx : det_idx + 1, BoundingBoxSE3Index.SE3],
         )
 

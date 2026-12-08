@@ -4,10 +4,17 @@ from typing import Dict, List, Optional
 
 import viser
 
-from py123d.datatypes import CameraID, FisheyeMEICameraMetadata, FThetaCameraMetadata, PinholeCameraMetadata
+from py123d.datatypes import (
+    CameraID,
+    FisheyeMEICameraMetadata,
+    FThetaCameraMetadata,
+    KannalaBrandtCameraMetadata,
+    PinholeCameraMetadata,
+)
 from py123d.datatypes.sensors.base_camera import (
     ALL_FISHEYE_MEI_CAMERA_IDS,
     ALL_FTHETA_CAMERA_IDS,
+    ALL_KANNALA_BRANDT_CAMERA_IDS,
     ALL_PINHOLE_CAMERA_IDS,
 )
 from py123d.visualization.viser.elements.base_element import ElementContext, ViewerElement
@@ -27,7 +34,11 @@ class CameraFrustumConfig:
     show_frames: bool = False
     visible_camera_ids: List[CameraID] = field(
         default_factory=lambda: [
-            cam_id for cam_id in ALL_PINHOLE_CAMERA_IDS + ALL_FISHEYE_MEI_CAMERA_IDS + ALL_FTHETA_CAMERA_IDS
+            cam_id
+            for cam_id in ALL_PINHOLE_CAMERA_IDS
+            + ALL_FISHEYE_MEI_CAMERA_IDS
+            + ALL_FTHETA_CAMERA_IDS
+            + ALL_KANNALA_BRANDT_CAMERA_IDS
         ]
     )
 
@@ -113,7 +124,7 @@ class CameraFrustumElement(ViewerElement):
             elif isinstance(camera.metadata, FisheyeMEICameraMetadata):
                 fov = self._config.fisheye_fov
                 aspect = camera.metadata.aspect_ratio
-            elif isinstance(camera.metadata, FThetaCameraMetadata):
+            elif isinstance(camera.metadata, (FThetaCameraMetadata, KannalaBrandtCameraMetadata)):
                 fov = camera.metadata.fov_y
                 aspect = camera.metadata.aspect_ratio
             else:

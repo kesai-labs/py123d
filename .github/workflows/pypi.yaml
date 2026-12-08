@@ -14,7 +14,8 @@ permissions:
 jobs:
   build:
     name: Build distribution
-    runs-on: ubuntu-latest
+    # ubuntu-latest is Ubuntu 26.04, for which setup-python has no Python 3.9 (see pytest.yaml).
+    runs-on: ubuntu-24.04
 
     steps:
     - uses: actions/checkout@v4

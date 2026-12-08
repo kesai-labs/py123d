@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Dict, Iterator, List, Optional, Tuple, Union
 
@@ -9,7 +8,10 @@ import numpy as np
 
 from py123d.datatypes import (
     BaseModality,
+    BoxDetection2D,
     BoxDetectionAttributes,
+    BoxDetections2D,
+    BoxDetections2DMetadata,
     BoxDetectionSE3,
     BoxDetectionsSE3,
     Camera,
@@ -144,10 +146,8 @@ class WODPerceptionParser(BaseDatasetParser):
         :param add_dummy_lane_groups: Whether to add dummy lane groups. \
             If True, creates a lane group for each lane since WOD does not provide lane groups.
         :param downloader: Optional :class:`WODPerceptionDownloader` to run at construction time.
-            When provided, the downloader's :attr:`output_dir` is used as the data root
-            (a managed :class:`tempfile.TemporaryDirectory` is assigned if it is ``None``),
-            and ``wod_perception_data_root`` is ignored. The temp dir, if any, is cleaned
-            up when the parser is garbage collected. Requires an authenticated GCS client
+            When provided, the downloader's :attr:`output_dir` is used as the data root,
+            and ``wod_perception_data_root`` is ignored. Requires an authenticated GCS client
             (the perception bucket is not anonymously readable, unlike the motion bucket).
         """
         for split in splits:
@@ -160,7 +160,6 @@ class WODPerceptionParser(BaseDatasetParser):
         self._keep_polar_features: bool = keep_polar_features
         self._add_map_pose_offset: bool = add_map_pose_offset
         self._add_dummy_lane_groups: bool = add_dummy_lane_groups
-        self._stream_temp_dir_handle: Optional[tempfile.TemporaryDirectory] = None
 
         if downloader is not None:
             self._wod_perception_data_root = self._run_downloader(downloader)
@@ -176,8 +175,7 @@ class WODPerceptionParser(BaseDatasetParser):
         self._split_tf_record_pairs: List[Tuple[str, Path]] = self._collect_split_tf_record_pairs()
 
     def _run_downloader(self, downloader: WODPerceptionDownloader) -> Path:
-        """Resolve ``downloader.output_dir`` (assigning a temp dir if needed), run the
-        download, and return the populated root directory.
+        """Run the download and return the populated root directory.
 
         The returned path mimics the on-disk layout a locally-downloaded perception dataset has
         (``<root>/{training,validation,testing}/segment-*.tfrecord``), so the rest of the parser
@@ -185,25 +183,9 @@ class WODPerceptionParser(BaseDatasetParser):
         """
         downloader._splits = list(self._splits)  # type: ignore[attr-defined]
 
-        if downloader.output_dir is None:
-            self._stream_temp_dir_handle = tempfile.TemporaryDirectory(prefix="py123d-wod-perception-")
-            downloader.output_dir = Path(self._stream_temp_dir_handle.name)
-            logger.info("WOD Perception streaming temp dir: %s", downloader.output_dir)
-
         downloader.download()
+        assert downloader.output_dir is not None
         return downloader.output_dir
-
-    def __del__(self) -> None:
-        """Clean up the streaming temp directory when the parser is garbage collected."""
-        # TODO(wod): move to explicit context manager — __del__ semantics are unreliable
-        # (GC ordering, exception swallowing) and this pattern is flagged in the project
-        # weaknesses analysis. Mirrors the same TODO on WODMotionParser.
-        handle = getattr(self, "_stream_temp_dir_handle", None)
-        if handle is not None:
-            try:
-                handle.cleanup()
-            except Exception:
-                pass
 
     def _collect_split_tf_record_pairs(self) -> List[Tuple[str, Path]]:
         """Helper to collect the pairings of the split names and the corresponding tf record file."""
@@ -314,6 +296,7 @@ class WODPerceptionLogParser(BaseLogParser):
                 self._zero_roll_pitch,
                 ego_pose_timestamp,
             )
+            box_detections_2d = _extract_wod_perception_box_detections_2d(frame)
             parsed_pinhole_cameras = _extract_wod_perception_cameras(frame, pinhole_cameras_metadata, map_pose_offset)
             parsed_lidar = _extract_wod_perception_lidar(
                 frame,
@@ -328,6 +311,7 @@ class WODPerceptionLogParser(BaseLogParser):
                 modalities=[
                     ego_state_se3,
                     box_detections_se3,
+                    *box_detections_2d,
                     parsed_lidar,
                     *parsed_pinhole_cameras,
                 ],
@@ -517,6 +501,46 @@ def _extract_wod_perception_box_detections(
             )
         )
     return BoxDetectionsSE3(box_detections=box_detections, timestamp=timestamp, metadata=box_detections_metadata)
+
+
+def _extract_wod_perception_box_detections_2d(frame: dataset_pb2.Frame) -> List[BoxDetections2D]:
+    """Extracts the 2D camera boxes (``frame.camera_labels``) from a WOD Perception frame.
+
+    One set of boxes per labeled camera image, at the timestamp of the image. The boxes are annotated in the image
+    (tight and axis-aligned), with a track id per camera that differs from the id of the 3D box of the object. A box
+    in the proto holds its center and its extent along x (``length``) and y (``width``) in pixels.
+    """
+    camera_labels = {labels.name: labels.labels for labels in frame.camera_labels}
+
+    box_detections_2d: List[BoxDetections2D] = []
+    for image_proto in frame.images:
+        if image_proto.name not in camera_labels:
+            continue
+        box_detections = [
+            BoxDetection2D(
+                box=(
+                    label.box.center_x - label.box.length / 2,
+                    label.box.center_y - label.box.width / 2,
+                    label.box.center_x + label.box.length / 2,
+                    label.box.center_y + label.box.width / 2,
+                ),
+                label=WODPerceptionBoxDetectionLabel(label.type),
+                track_token=str(label.id),
+            )
+            for label in camera_labels[image_proto.name]
+        ]
+        box_detections_2d.append(
+            BoxDetections2D(
+                box_detections=box_detections,
+                timestamp=Timestamp.from_s(image_proto.pose_timestamp),
+                metadata=BoxDetections2DMetadata(
+                    camera_id=WOD_PERCEPTION_CAMERA_IDS[image_proto.name],
+                    box_detection_label_class=WODPerceptionBoxDetectionLabel,
+                    origin_names=("annotation",),
+                ),
+            )
+        )
+    return box_detections_2d
 
 
 def _extract_wod_perception_cameras(

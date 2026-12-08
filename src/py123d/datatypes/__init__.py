@@ -1,6 +1,7 @@
 from py123d.datatypes.custom import CustomModality, CustomModalityMetadata
 from py123d.datatypes.detections import (
     BOX_DETECTION_LABEL_REGISTRY,
+    AnonymizationBoxDetectionLabel,
     BoxDetection,
     BoxDetectionAttributes,
     BoxDetectionLabel,
@@ -9,6 +10,9 @@ from py123d.datatypes.detections import (
     BoxDetectionsSE2,
     BoxDetectionsSE3,
     BoxDetectionsSE3Metadata,
+    BoxDetection2D,
+    BoxDetections2D,
+    BoxDetections2DMetadata,
     DefaultBoxDetectionLabel,
     TrafficLightDetection,
     TrafficLightDetections,
@@ -19,6 +23,7 @@ from py123d.datatypes.detections import (
 from py123d.datatypes.map_objects import (
     BaseMapLineObject,
     BaseMapObject,
+    BaseMapPointObject,
     BaseMapSurfaceObject,
     Carpark,
     Crosswalk,
@@ -37,6 +42,7 @@ from py123d.datatypes.map_objects import (
     SpeedBumpType,
     StopZone,
     StopZoneType,
+    TrafficLight,
     Walkway,
 )
 from py123d.datatypes.metadata import (
@@ -84,6 +90,9 @@ from py123d.datatypes.sensors import (
     GnssMetadata,
     Imu,
     ImuMetadata,
+    KannalaBrandtCameraMetadata,
+    KannalaBrandtDistortion,
+    KannalaBrandtDistortionIndex,
     Lidar,
     LidarFeature,
     LidarID,
@@ -127,6 +136,7 @@ __all__ = [
     "CustomModalityMetadata",
     # Detections
     "BOX_DETECTION_LABEL_REGISTRY",
+    "AnonymizationBoxDetectionLabel",
     "BoxDetection",
     "BoxDetectionAttributes",
     "BoxDetectionLabel",
@@ -135,6 +145,9 @@ __all__ = [
     "BoxDetectionsSE2",
     "BoxDetectionsSE3",
     "BoxDetectionsSE3Metadata",
+    "BoxDetection2D",
+    "BoxDetections2D",
+    "BoxDetections2DMetadata",
     "DefaultBoxDetectionLabel",
     "TrafficLightDetection",
     "TrafficLightDetections",
@@ -144,6 +157,7 @@ __all__ = [
     # Map objects
     "BaseMapLineObject",
     "BaseMapObject",
+    "BaseMapPointObject",
     "BaseMapSurfaceObject",
     "Carpark",
     "Crosswalk",
@@ -162,6 +176,7 @@ __all__ = [
     "SpeedBumpType",
     "StopZone",
     "StopZoneType",
+    "TrafficLight",
     "Walkway",
     # Metadata
     "BaseMetadata",
@@ -196,6 +211,9 @@ __all__ = [
     "FisheyeMEIDistortionIndex",
     "FisheyeMEIProjection",
     "FisheyeMEIProjectionIndex",
+    "KannalaBrandtCameraMetadata",
+    "KannalaBrandtDistortion",
+    "KannalaBrandtDistortionIndex",
     "Barometer",
     "BarometerMetadata",
     "Gnss",
