@@ -415,7 +415,16 @@ class ArrowLogWriter(BaseLogWriter):
             # The log is written to the incomplete directory, close() moves it to the log directory above.
             log_dir = self._logs_root / ".incomplete" / log_metadata.split / log_metadata.log_name
             shutil.rmtree(log_dir, ignore_errors=True)  # leftovers of a conversion that did not complete
-            log_dir.mkdir(parents=True, exist_ok=True)
+            # Workers of a pool share the incomplete directory, and a worker's close() removes the parents it leaves
+            # empty: those this mkdir has just made may be gone before it makes the log's own directory.
+            for _ in range(10):
+                try:
+                    log_dir.mkdir(parents=True, exist_ok=True)
+                    break
+                except FileNotFoundError:
+                    continue
+            else:
+                log_dir.mkdir(parents=True, exist_ok=True)
             self._state = ArrowLogWriterState(log_dir=log_dir, log_metadata=log_metadata)
             _write_log = True
         return _write_log
