@@ -52,8 +52,8 @@ Install the conversion extra from the py123d checkout and set the data roots.
 
 Place or symlink the release's ``core/``, ``video/``, and ``depth/`` directories
 under ``ROADWORK4D_DATA_ROOT``. The converter discovers mounted snippets under
-``core/``. py123d includes the closed-loop training and evaluation token lists
-from the `release scenario filters <https://github.com/anuragxel/roadwork4d-dataset/tree/3a532b5a7427cf7d35e789e7968773b52bf30e46/scenario_filters>`_.
+``core/``. py123d includes all 11 YAML files from the
+`release scenario filters <https://github.com/anuragxel/roadwork4d-dataset/tree/3a532b5a7427cf7d35e789e7968773b52bf30e46/scenario_filters>`_.
 
 Conversion
 ~~~~~~~~~~
@@ -95,10 +95,19 @@ example, this retrieves the front camera at 5.0 s, the first default rollout fra
    camera = scene.get_camera_at_timestamp(5_000_000, "pcam_f0", criteria="exact")
 
 To select individual mounted snippets, set ``dataset.parser.snippet_names=[...]``.
-Use ``dataset.parser.scenario_filter`` to further narrow a selection to a
-named release filter, such as ``roadwork4d_train_3city``. Put additional filter
-YAML files under ``$ROADWORK4D_DATA_ROOT/scenario_filters/`` or set
-``dataset.parser.scenario_filters_root`` to their directory.
+Use ``dataset.parser.scenario_filter`` to select mounted snippets by the tokens
+in a bundled release YAML. The training filters cover 1, 3, 5, 10, and 17 cities.
+For example, to convert the 3-city training subset:
+
+.. code-block:: bash
+
+   py123d-conversion dataset=roadwork4d dataset.parser.scenario_filter=roadwork4d_train_3city
+
+The other bundled filters are ``roadwork4d_all``, ``roadwork4d_clean``,
+``roadwork4d_clean_train``, ``roadwork4d_clean_50``, ``roadwork4d_clean_500``,
+and ``roadwork4d_train_debug10``. To add a custom filter or override a bundled
+one, put its YAML under ``$ROADWORK4D_DATA_ROOT/scenario_filters/`` or set
+``dataset.parser.scenario_filters_root`` to its directory.
 
 Each of ``include_camera``, ``include_depth``, and ``include_map`` can be disabled under
 ``dataset.parser``. Path-only camera storage requires complete, pre-extracted

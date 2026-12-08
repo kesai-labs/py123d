@@ -1,4 +1,11 @@
-# ROADWork4D release scenario_filters/roadwork4d_clean_500.yaml
+_convert_: all
+_target_: src.custom_scenarios.roadwork4d.scenarios.roadwork_scenario_filter.ROADWork4DScenarioFilter
+expand_scenarios: false
+limit_total_scenarios: null
+log_names: null
+map_names: null
+num_scenarios_per_type: null
+remove_invalid_goals: false
 scenario_tokens:
 - boston_042e1caf93114d3286c11ba14ddaa759_000001_02790_snippet
 - boston_2d8e13b1a8304d8395dcf6479ca61814_000006_23880_snippet
@@ -512,3 +519,6 @@ scenario_tokens:
 - seattle_83d7f710e54b48f5a7730576be90ddfc_000003_03600_snippet
 - seattle_83d7f710e54b48f5a7730576be90ddfc_000003_03870_snippet
 - seattle_83d7f710e54b48f5a7730576be90ddfc_000003_04200_snippet
+scenario_types: null
+shuffle: false
+timestamp_threshold_s: 20

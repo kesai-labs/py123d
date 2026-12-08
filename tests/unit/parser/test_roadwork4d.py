@@ -60,6 +60,8 @@ class TestROADWork4DParser:
         ]:
             selected = ROADWork4DParser(str(tmp_path), splits=splits)
             assert [log.name for log in selected.get_log_parsers()] == expected
+        city_subset = ROADWork4DParser(str(tmp_path), scenario_filter="roadwork4d_train_3city")
+        assert [log.name for log in city_subset.get_log_parsers()] == [train]
         selected = ROADWork4DParser(str(tmp_path), scenario_filter="subset", include_map=False)
         assert [p.get_log_metadata().location for p in selected.get_log_parsers()] == ["San Antonio"]
         assert selected.get_map_parsers() == []
