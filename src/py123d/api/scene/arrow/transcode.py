@@ -40,6 +40,7 @@ from py123d.api.utils.arrow_metadata_utils import get_metadata_from_arrow_schema
 from py123d.common.frame_selection import FrameSelectionConfig, select_nearest_frames, uniform_reference_grid
 from py123d.common.io.camera.av1_camera_io import av1_file_name, read_av1_frame
 from py123d.common.io.lidar.point_cloud_codec_registry import decode_point_cloud
+from py123d.common.utils.memory_utils import release_freed_memory
 from py123d.datatypes.metadata.log_metadata import LogMetadata
 from py123d.datatypes.sensors.base_camera import BaseCameraMetadata
 from py123d.datatypes.sensors.lidar import Lidar, LidarMergedMetadata, LidarMetadata
@@ -88,9 +89,15 @@ class KeepAllImages(CameraSelection):
 class GridSelection(CameraSelection):
     """Keeps, per camera, the image nearest to each time of a uniform grid, with hysteresis.
 
-    :param config: The period, phase (``grid_phase_us``), hysteresis and limit of the selection. Without a limit, an
-        image is kept only within half the camera's frame period of its grid time, so that the grid times beyond
-        the first and last images do not keep an image of the other phase.
+    :param config: The period, phase (``grid_phase_us``), hysteresis and limit of the selection. Without a limit, a
+        grid time keeps the image that continues the previously kept one (the image about one grid period after it)
+        within half the grid period. Where that image is missing (a missing image, or beyond the last one), the grid
+        time keeps none, also for a camera half a frame period off the grid, whose image of the other phase lies as
+        near. Any other image (the first, the first after a grid time without one, or an image of the other phase that
+        a drifting clock makes the nearer one) is kept only within half the camera's frame period. So a missing image
+        never makes two kept images lie half a grid period apart. (A limit of half the frame period everywhere drops
+        images of a camera half a frame period off the grid: with timing jitter, the nearest image lies just beyond
+        it.)
     """
 
     config: FrameSelectionConfig = field(default_factory=lambda: FrameSelectionConfig(mode="grid"))
@@ -105,10 +112,11 @@ class GridSelection(CameraSelection):
             grid = uniform_reference_grid(
                 int(ts[0]) - half, int(ts[-1]) + half + 1, self.config.period_us, self.config.grid_phase_us
             )
-            limit = self.config.limit_us
-            if limit is None:
-                limit = int(np.median(np.diff(ts))) // 2 if len(ts) > 1 else half
-            rows = select_nearest_frames(ts, grid, self.config.hysteresis_us, limit_us=limit)
+            if self.config.limit_us is not None:
+                limit, jump_limit = self.config.limit_us, None
+            else:
+                limit, jump_limit = half, int(np.median(np.diff(ts))) // 2 if len(ts) > 1 else None
+            rows = select_nearest_frames(ts, grid, self.config.hysteresis_us, limit_us=limit, jump_limit_us=jump_limit)
             kept[key] = np.unique(rows[rows >= 0])
         return kept
 
@@ -496,6 +504,8 @@ def transcode_log(
         # after a failure: tasks that have not started are dropped, running tasks end first
         for pool in (camera_pool, lidar_pool):
             pool.shutdown(wait=True, cancel_futures=True)
+        # The memory the closed video encoders freed, once per log: not while other cameras are still encoding.
+        release_freed_memory()
     rewrite_sync_cameras(source_dir / _SYNC_FILE, work_dir / _SYNC_FILE, written, dict(sorted(new_streams.items())))
 
     target_dir.mkdir(parents=True, exist_ok=True)

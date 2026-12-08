@@ -261,6 +261,69 @@ def test_grid_selection_keeps_the_first_image():
     np.testing.assert_array_equal(kept, np.arange(0, 20, 2))
 
 
+def test_grid_selection_keeps_an_image_for_every_grid_time_of_a_camera_half_a_frame_off_the_grid():
+    """Images at 20 Hz about 25 ms off a 100 ms grid lie, with timing jitter, just beyond half their frame period from
+    a grid time; every grid time within the images keeps one (a KE:SAI log lost up to four images per camera)."""
+    selection = GridSelection(FrameSelectionConfig(mode="grid", period_us=100_000, grid_phase_us=0))
+    jitter = np.tile([40, -40, 0, 30, -30], 40)  # us
+    ts = 1_000_000 + 25_000 + np.arange(200) * 50_000 + jitter
+    kept = ts[selection.select(Path("."), {"camera.pcam_f0": ts})["camera.pcam_f0"]]
+    grid = np.arange(1_100_000, ts[-1] + 1, 100_000)
+    nearest = np.abs(kept[:, None] - grid[None, :]).min(axis=0)
+    assert len(kept) == len(grid) and nearest.max() <= 50_000
+
+
+def test_grid_selection_keeps_no_image_of_the_other_phase_beyond_the_last_image():
+    """A grid time after the last image keeps it only within half the camera's frame period."""
+    selection = GridSelection(FrameSelectionConfig(mode="grid", period_us=100_000, grid_phase_us=0))
+    ts = 1_000_000 + 18_000 + np.arange(20) * 50_000  # images at phase 18 and 68 ms; the last, 1.968 s, at 68 ms
+    kept = selection.select(Path("."), {"camera.pcam_f0": ts})["camera.pcam_f0"]
+    np.testing.assert_array_equal(kept, np.arange(0, 20, 2))  # the grid time 2.0 s, 32 ms after it, keeps none
+
+
+def test_grid_selection_keeps_no_image_of_the_other_phase_in_a_gap():
+    """Next to a gap in the images, a grid time keeps no image of the other phase: the kept images stay 100 ms
+    apart, as beyond the first and last image."""
+    selection = GridSelection(FrameSelectionConfig(mode="grid", period_us=100_000, grid_phase_us=0))
+    ts = 1_000_000 + 18_000 + np.arange(40) * 50_000  # images at phase 18 and 68 ms
+    ts = ts[(ts <= 1_968_000) | (ts >= 2_368_000)]  # a gap after 1.968 s (68 ms) up to 2.368 s (68 ms)
+    kept = ts[selection.select(Path("."), {"camera.pcam_f0": ts})["camera.pcam_f0"]]
+    np.testing.assert_array_equal(kept % 100_000, np.full(len(kept), 18_000))
+    assert len(kept) == 20 - 4  # 1.018 ... 1.918 and 2.418 ... 2.918; the grid times 2.0 ... 2.3 s keep none
+
+
+@pytest.mark.parametrize(
+    "first_us, missing_us",
+    [
+        (990_000, 1_990_000),  # images at phase -10 and 40 ms: the row after 1.940 s is 2.040 s, 40 ms off 2.0 s
+        (1_000_000, 2_000_000),  # images at phase 0 and 50 ms: the row after 1.950 s is 2.050 s, 50 ms off 2.0 s
+    ],
+)
+def test_grid_selection_keeps_no_image_of_the_other_phase_after_one_missing_image(first_us, missing_us):
+    """When the one image that continues the kept ones is missing, the image in its row is of the other phase: the
+    grid time keeps none, and the kept images stay 100 ms apart."""
+    selection = GridSelection(FrameSelectionConfig(mode="grid", period_us=100_000, grid_phase_us=0))
+    ts = first_us + np.arange(40) * 50_000
+    ts = ts[ts != missing_us]
+    kept = ts[selection.select(Path("."), {"camera.pcam_f0": ts})["camera.pcam_f0"]]
+    expected = np.concatenate(
+        [np.arange(first_us, missing_us, 100_000), np.arange(missing_us + 100_000, first_us + 1_950_000, 100_000)]
+    )
+    np.testing.assert_array_equal(kept, expected)  # the grid time 2.0 s keeps none
+
+
+def test_grid_selection_keeps_no_image_of_the_other_phase_after_one_missing_image_half_a_frame_off_the_grid():
+    """Images 25 ms off the grid: when the image that continues the kept ones (2.025 s) is missing, the image of the
+    other phase (1.975 s) also lies 25 ms from the grid time 2.0 s. The grid time keeps none; the kept images change
+    phase across the gap, 150 ms apart, and are never 50 ms apart."""
+    selection = GridSelection(FrameSelectionConfig(mode="grid", period_us=100_000, grid_phase_us=0))
+    ts = 1_025_000 + np.arange(40) * 50_000  # 1.025 ... 2.975 s
+    ts = ts[ts != 2_025_000]
+    kept = ts[selection.select(Path("."), {"camera.pcam_f0": ts})["camera.pcam_f0"]]
+    assert np.diff(kept).min() >= 100_000
+    assert len(kept) == 21 - 1  # the grid times 1.0 ... 3.0 s, but for 2.0 s
+
+
 def test_failure_leaves_the_target_untouched(source_log, tmp_path, monkeypatch):
     from py123d.api.scene.arrow import transcode
 
@@ -310,6 +373,41 @@ def test_cameras_and_lidars_are_transcoded_at_the_same_time(source_log, tmp_path
     log_metadata = make_log_metadata()
     assert transcode_log(source_log, tmp_path, log_metadata.split, log_metadata.log_name, _config(), EvenImages())
     assert _table(_log_dir(tmp_path) / "camera.pcam_f0.arrow").num_rows == 12
+
+
+def test_freed_memory_is_returned_once_per_log_after_all_cameras(source_log, tmp_path, monkeypatch):
+    """The heap is trimmed once per log, after every camera and lidar finished (not while one is still encoding),
+    also when a transcoder fails."""
+    from py123d.api.scene.arrow import transcode
+
+    events = []
+    camera, lidar = transcode.transcode_camera, transcode.transcode_lidar
+
+    def camera_logged(*args, **kwargs):
+        result = camera(*args, **kwargs)
+        events.append("camera")
+        return result
+
+    def lidar_logged(*args, **kwargs):
+        result = lidar(*args, **kwargs)
+        events.append("lidar")
+        return result
+
+    monkeypatch.setattr(transcode, "transcode_camera", camera_logged)
+    monkeypatch.setattr(transcode, "transcode_lidar", lidar_logged)
+    monkeypatch.setattr(transcode, "release_freed_memory", lambda: events.append("trim"))
+    log_metadata = make_log_metadata()
+    assert transcode_log(source_log, tmp_path, log_metadata.split, log_metadata.log_name, _config(), EvenImages())
+    assert events.count("trim") == 1 and events[-1] == "trim" and {"camera", "lidar"} <= set(events)
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("lidar failed")
+
+    events.clear()
+    monkeypatch.setattr(transcode, "transcode_lidar", broken)
+    with pytest.raises(RuntimeError, match="lidar failed"):
+        transcode_log(source_log, tmp_path, log_metadata.split, log_metadata.log_name, _config(force=True))
+    assert events[-1] == "trim" and events.count("trim") == 1
 
 
 def test_copies_of_write_protected_files_are_writable(source_log, tmp_path):
