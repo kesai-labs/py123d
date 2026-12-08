@@ -71,6 +71,10 @@ class LidarSweep:
     start_us: int
     end_us: int
 
+    imu_to_global_at_end: npt.NDArray[np.float64]
+    """``[4, 4]`` the IMU-to-global pose at ``end_us`` (of the poses the sweep was read with), which places
+    ``xyz`` in the world."""
+
 
 def read_lidar_sweep(
     log_dir: Union[Path, str],
@@ -131,9 +135,8 @@ def read_lidar_sweep(
             pose_times_us[points] = timestamps_us[points]
 
     track = _PoseTrack(*(imu_se3 if imu_se3 is not None else _log_imu_se3(log_dir)))
-    return LidarSweep(
-        _motion_compensate(stored, pose_times_us, track, end_us), intensity, lidar_ids, timestamps_us, start_us, end_us
-    )
+    xyz, imu_to_global_at_end = _motion_compensate(stored, pose_times_us, track, end_us)
+    return LidarSweep(xyz, intensity, lidar_ids, timestamps_us, start_us, end_us, imu_to_global_at_end)
 
 
 def box_detection_sweeps(
@@ -282,11 +285,14 @@ class _PoseTrack:
 
 def _motion_compensate(
     xyz: npt.NDArray[np.float64], pose_times_us: npt.NDArray[np.int64], track: _PoseTrack, end_us: int
-) -> npt.NDArray[np.float64]:
-    """Points in the IMU frame at their pose times -> the IMU frame at ``end_us``."""
+) -> Tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
+    """Points in the IMU frame at their pose times -> the IMU frame at ``end_us``; and the IMU-to-global pose there."""
     # the points of a column of a spinning LiDAR share a time and so a pose
     times_us, column = np.unique(pose_times_us, return_inverse=True)
     position, rotation = track.at(times_us)
     world = rotation[column].apply(xyz) + position[column]
     end_position, end_rotation = track.at(np.array([end_us]))
-    return end_rotation.inv().apply(world - end_position[0])
+    imu_to_global_at_end = np.eye(4)
+    imu_to_global_at_end[:3, :3] = end_rotation.as_matrix()[0]
+    imu_to_global_at_end[:3, 3] = end_position[0]
+    return end_rotation.inv().apply(world - end_position[0]), imu_to_global_at_end

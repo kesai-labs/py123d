@@ -163,6 +163,14 @@ class TestMotionCompensation:
         assert (sweep.start_us, sweep.end_us) == (_sweep_start_us(1), _sweep_start_us(1) + SWEEP_US)
         np.testing.assert_allclose(sweep.xyz, _expected_at_end(1), atol=1e-4)
 
+    def test_the_pose_the_points_are_given_in(self, tmp_path: Path):
+        """The IMU-to-global pose at the sweep's end, which places the points in the world."""
+        log_dir = _write_log(tmp_path, "test-dataset", _merged(points_posed_at=SYNC_EGO_STATE), _compensated_sweeps())
+        sweep = read_lidar_sweep(log_dir, 1)
+        np.testing.assert_allclose(sweep.imu_to_global_at_end, _pose_matrix(sweep.end_us), atol=1e-9)
+        world = sweep.xyz @ sweep.imu_to_global_at_end[:3, :3].T + sweep.imu_to_global_at_end[:3, 3]
+        np.testing.assert_allclose(world, WORLD_POINTS, atol=1e-4)
+
     def test_points_stored_at_their_own_time_come_back_in_the_rig_at_the_sweep_end(self, tmp_path: Path):
         log_dir = _write_log(tmp_path, "test-dataset", _merged(points_posed_at=POINT_TIME), _raw_sweeps())
         sweep = read_lidar_sweep(log_dir, 1)
