@@ -97,7 +97,7 @@ Open `http://localhost:8080` to browse the converted scenes interactively.
   </thead>
   <tbody>
     <tr>
-      <td rowspan="6"><b>Manual</b></td>
+      <td rowspan="9"><b>Manual</b></td>
       <td align="left"><a href="https://www.nuscenes.org/">nuScenes</a></td>
       <td>2020</td><td>5.6</td><td>100.9</td><td>1,000</td>
       <td>6&nbsp;/&nbsp;12</td><td>1&nbsp;/&nbsp;20</td>
@@ -132,6 +132,24 @@ Open `http://localhost:8080` to browse the converted scenes interactively.
       <td>2022</td><td>2.7</td><td>73.7</td><td>9</td>
       <td>4&nbsp;/&nbsp;10</td><td>1&nbsp;/&nbsp;10</td>
       <td>✓&nbsp;/&nbsp;10</td><td>✗</td><td>✓</td>
+    </tr>
+    <tr>
+      <td align="left"><a href="https://zod.zenseact.com/">ZOD Frames</a></td>
+      <td>2023</td><td>61.7</td><td>2,757.0</td><td>100,000</td>
+      <td>1&nbsp;/&nbsp;–‡</td><td>3&nbsp;/&nbsp;9</td>
+      <td>✓&nbsp;/&nbsp;–‡</td><td>✗</td><td>✗</td>
+    </tr>
+    <tr>
+      <td align="left">&nbsp;&nbsp;– <a href="https://zod.zenseact.com/">Sequences</a></td>
+      <td>2023</td><td>8.2</td><td>422.0</td><td>1,473</td>
+      <td>1&nbsp;/&nbsp;10</td><td>3&nbsp;/&nbsp;9</td>
+      <td>✓&nbsp;/&nbsp;–‡</td><td>✗</td><td>✗</td>
+    </tr>
+    <tr>
+      <td align="left">&nbsp;&nbsp;– <a href="https://zod.zenseact.com/">Drives</a></td>
+      <td>2023</td><td>1.6</td><td>64.4</td><td>29</td>
+      <td>1&nbsp;/&nbsp;10</td><td>3&nbsp;/&nbsp;9</td>
+      <td>✗</td><td>✗</td><td>✗</td>
     </tr>
     <tr>
       <td rowspan="7"><b>Auto-labeled</b></td>
@@ -193,7 +211,8 @@ Open `http://localhost:8080` to browse the converted scenes interactively.
 </table>
 
 <sub><i>* Computed only from the non-overlapping 20&nbsp;s training files. &nbsp;
-† Released for a 120&nbsp;h subset; full coverage on mini.</i></sub>
+† Released for a 120&nbsp;h subset; full coverage on mini. &nbsp;
+‡ One annotated keyframe per log (ZOD Frames: one image per log).</i></sub>
 
 
 ## 📝 Changelog
@@ -201,6 +220,11 @@ Open `http://localhost:8080` to browse the converted scenes interactively.
 <details open>
 <summary><b>v0.8.0</b> (unreleased)</summary>
 
+- Added [**ZOD**](https://zod.zenseact.com/) (Zenseact Open Dataset) support, from `$ZOD_DATA_ROOT` (`pip install py123d[zod]`); each subset also has a `-mini` config:
+  - **ZOD Frames** (`dataset=zod`): 100,000 logs of about 2 s with lidar and OxTS GNSS/IMU; at the keyframe one front camera image, 3D and 2D boxes (objects and traffic signs), and the ego road and lane markings.
+  - **ZOD Sequences** (`dataset=zod-sequences`): 1,473 logs of 20 s with lidar, front camera, front radar, OxTS GNSS/IMU, the car's own GNSS and its CAN signals; keyframe annotations as in Frames.
+  - **ZOD Drives** (`dataset=zod-drives`): 29 logs of about 1 to 5 min with the sensors of Sequences; no annotations.
+  - The three lidars are stored as one motion-compensated merged lidar. Added the Kannala-Brandt camera model (`KannalaBrandtCameraMetadata`, `CameraID.KBCAM_F0`). Note: the ego vehicle dimensions are an approximation; ZOD does not publish them.
 - Added [**ONCE**](https://once-for-auto-driving.github.io/) dataset support: the labelled `once_train`, `once_val` and `once_test` splits with one roof lidar, 7 cameras and 3D boxes, converted with `dataset=once` from `$ONCE_DATA_ROOT` or streamed with `dataset=once-stream` from the official Google Drive archives (`py123d-download dataset=once`). ONCE annotates boxes at 1 Hz on 2 Hz sensor frames; the parser tracks and interpolates them to 2 Hz by default (`dataset.parser.interpolate_labels=false` disables this).
 - Updated **nuReasoning** to the full release on Hugging Face ([`nureasoning/nuReasoning`](https://huggingface.co/datasets/nureasoning/nuReasoning), gated): new `nureasoning_train`, `nureasoning_val` and `nureasoning_test` splits with `dataset=nureasoning` and `dataset=nureasoning-stream`, `.tar` clip archives, and the test split with its challenge questions as a custom modality. Breaking: the downloader selects py123d split names instead of repository folders, its `keep_zip` option is now `keep_archive`, and a clip's repeated key frame is stored once.
 - Added [**KITScenes Multimodal**](https://arxiv.org/abs/2606.02956) dataset support (experimental): ego poses, 9 cameras, 7 lidars, 3 radars and per-scene Lanelet2 HD maps, plus a Hugging Face downloader and streaming conversion. Added the `PCAM_F1`, `LIDAR_FRONT_LEFT` and `LIDAR_FRONT_RIGHT` sensor IDs. Note: the ego vehicle dimensions assume a long-wheelbase BMW 7 Series G12; only the wheelbase is confirmed by the authors' publications.

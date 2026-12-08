@@ -49,6 +49,9 @@ class CameraModel(SerialIntEnum):
     FTHETA = 2
     """F-theta polynomial camera model."""
 
+    KANNALA_BRANDT = 3
+    """Kannala-Brandt (equidistant fisheye) camera model, as OpenCV's fisheye module."""
+
 
 class CameraID(SerialIntEnum):
     """Enumeration of camera IDs. These are unique within a sensor rig and can be used as modality IDs for camera metadata."""
@@ -134,6 +137,12 @@ class CameraID(SerialIntEnum):
     FTCAM_R2 = 22
     """Right F-theta camera, third from front to back."""
 
+    # Kannala-Brandt cameras
+    # ------------------------------------------------------------------------------------------------------------------
+
+    KBCAM_F0 = 24
+    """Front Kannala-Brandt camera."""
+
 
 ALL_PINHOLE_CAMERA_IDS = [
     CameraID.PCAM_F0,
@@ -166,6 +175,10 @@ ALL_FTHETA_CAMERA_IDS = [
     CameraID.FTCAM_R0,
     CameraID.FTCAM_R1,
     CameraID.FTCAM_R2,
+]
+
+ALL_KANNALA_BRANDT_CAMERA_IDS = [
+    CameraID.KBCAM_F0,
 ]
 
 # ---------------------------------------------------------------------------
