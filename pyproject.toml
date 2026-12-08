@@ -64,7 +64,7 @@ py123d-download = "py123d.script.run_download:main"
 py123d-transcode = "py123d.script.run_transcode:main"
 
 [project.optional-dependencies]
-roadwork4d = ["roadwork4d[depth]>=1.0.0"]
+roadwork4d = ["h5py", "hdf5plugin"]
 dev = [
     "pyright",
     "ruff",

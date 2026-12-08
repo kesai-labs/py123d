@@ -29,30 +29,31 @@ Available Modalities
        preserves camera-relative geometry on slopes. Boxes retain all 11
        source categories and snippet-scoped track IDs.
    * - Front camera
-     - Raw JPEGs with the released radial distortion, embedded by default.
+     - PyAV decodes the MP4 at the release sampling rate. Frames retain the
+       released radial distortion and are stored as JPEGs by default.
    * - Front pseudo-lidar
      - Metric depth back-projected into camera-centred forward, left, up axes.
        Points use the release continuity mask. The default stores references
        to the depth HDF5 and requires ``ROADWORK4D_DATA_ROOT`` at read time.
    * - Per-log map
      - 2D lane centerlines with boundaries inferred from the nominal lane width.
+       Snippets without ``lanes.json`` convert without a map.
 
 Installation
 ~~~~~~~~~~~~
 
-From the py123d checkout, install the release reader and conversion extra
-together using Python 3.10 or newer. Install FFmpeg for conversion from video.
+Install the conversion extra from the py123d checkout and set the data roots.
 
 .. code-block:: bash
 
-   git clone https://github.com/anuragxel/roadwork4d-dataset.git
-   export ROADWORK4D_DATA_ROOT="$PWD/roadwork4d-dataset"
-   python -m pip install -e "$ROADWORK4D_DATA_ROOT" -e '.[roadwork4d]'
+   python -m pip install -e '.[roadwork4d]'
+   export ROADWORK4D_DATA_ROOT=/path/to/roadwork4d-release
    export PY123D_DATA_ROOT=/path/to/converted-data
 
 Place or symlink the release's ``core/``, ``video/``, and ``depth/`` directories
-under ``ROADWORK4D_DATA_ROOT``. If using a separate data root, set
-``dataset.parser.scenario_filters_root`` to the reader's ``scenario_filters/`` directory.
+under ``ROADWORK4D_DATA_ROOT``. The converter discovers mounted snippets under
+``core/``. py123d includes the closed-loop training and evaluation token lists
+from the `release scenario filters <https://github.com/anuragxel/roadwork4d-dataset/tree/3a532b5a7427cf7d35e789e7968773b52bf30e46/scenario_filters>`_.
 
 Conversion
 ~~~~~~~~~~
@@ -86,9 +87,18 @@ timestamps from 5.0 to 19.8 s. Shorter snippets end at their last available
 frame. The scene API and viewer use the stored rollout. For full snippets, set
 ``dataset.parser.start_time_s=0 dataset.parser.end_time_s=null`` during conversion.
 
+To query a converted scene, pass the source timestamp in microseconds. For
+example, this retrieves the front camera at 5.0 s, the first default rollout frame.
+
+.. code-block:: python
+
+   camera = scene.get_camera_at_timestamp(5_000_000, "pcam_f0", criteria="exact")
+
 To select individual mounted snippets, set ``dataset.parser.snippet_names=[...]``.
 Use ``dataset.parser.scenario_filter`` to further narrow a selection to a
-named release filter, such as ``roadwork4d_train_3city``.
+named release filter, such as ``roadwork4d_train_3city``. Put additional filter
+YAML files under ``$ROADWORK4D_DATA_ROOT/scenario_filters/`` or set
+``dataset.parser.scenario_filters_root`` to their directory.
 
 Each of ``include_camera``, ``include_depth``, and ``include_map`` can be disabled under
 ``dataset.parser``. Path-only camera storage requires complete, pre-extracted
