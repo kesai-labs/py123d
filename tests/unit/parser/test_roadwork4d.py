@@ -29,23 +29,39 @@ class TestROADWork4DParser:
 
         train = "boston_" + "a" * 32 + "_000000_00000_snippet"
         held_out = "san_antonio_" + "b" * 32 + "_000000_00000_snippet"
-        for name in (train, held_out):
+        e2e_only = "denver_" + "c" * 32 + "_000000_00000_snippet"
+        for name in (train, held_out, e2e_only, "unlisted_snippet"):
             (tmp_path / "core" / name).mkdir(parents=True)
         filters = tmp_path / "scenario_filters"
         filters.mkdir()
+        (filters / "roadwork4d_all.yaml").write_text(
+            f"scenario_tokens: [{train}, {held_out}, {e2e_only}, unmounted_snippet]"
+        )
+        (filters / "roadwork4d_clean_train.yaml").write_text(f"scenario_tokens: [{train}]")
         (filters / "roadwork4d_clean_500.yaml").write_text(f"scenario_tokens: [{held_out}]")
         (filters / "subset.yaml").write_text(f"scenario_tokens: [{held_out}, unmounted_snippet]")
 
         parser = ROADWork4DParser(str(tmp_path))
         assert [(p.name, p.split) for p in parser.get_log_parsers()] == [
-            (train, "roadwork4d_train"),
-            (held_out, "roadwork4d_test"),
+            (train, "roadwork4d_cl_train"),
+            (e2e_only, "roadwork4d_e2e_only_train"),
+            (held_out, "roadwork4d_eval"),
         ]
+        for splits, expected in [
+            (["roadwork4d_e2e_train"], [train, e2e_only]),
+            (["roadwork4d_cl"], [train, held_out]),
+            (["roadwork4d_e2e_only_train"], [e2e_only]),
+            (["roadwork4d_cl_train"], [train]),
+            (["roadwork4d_eval"], [held_out]),
+            (["roadwork4d_e2e", "roadwork4d_cl"], [train, e2e_only, held_out]),
+        ]:
+            selected = ROADWork4DParser(str(tmp_path), splits=splits)
+            assert [log.name for log in selected.get_log_parsers()] == expected
         selected = ROADWork4DParser(str(tmp_path), scenario_filter="subset", include_map=False)
         assert [p.get_log_metadata().location for p in selected.get_log_parsers()] == ["San Antonio"]
         assert selected.get_map_parsers() == []
         with pytest.raises(ValueError, match="outside selected"):
-            ROADWork4DParser(str(tmp_path), splits=["roadwork4d_train"], snippet_names=[held_out])
+            ROADWork4DParser(str(tmp_path), splits=["roadwork4d_cl_train"], snippet_names=[held_out])
 
     def test_camera_relative_box_pose_on_sloped_road(self, tmp_path):
         """ENU height-above-road and geodetic up differ on a grade."""

@@ -2,7 +2,7 @@ parser:
   _target_: py123d.parser.roadwork4d.roadwork4d_parser.ROADWork4DParser
   _convert_: all
   roadwork4d_data_root: ${dataset_paths.roadwork4d_data_root}
-  splits: [roadwork4d_train, roadwork4d_test]
+  splits: [roadwork4d_e2e]
   scenario_filters_root: null
   scenario_filter: null
   snippet_names: null

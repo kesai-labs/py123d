@@ -58,7 +58,7 @@ class ROADWork4DParser(BaseDatasetParser):
     def __init__(
         self,
         roadwork4d_data_root: str,
-        splits: Sequence[str] = ("roadwork4d_train", "roadwork4d_test"),
+        splits: Sequence[str] = ("roadwork4d_e2e",),
         scenario_filters_root: Optional[str] = None,
         scenario_filter: Optional[str] = None,
         snippet_names: Optional[Sequence[str]] = None,
@@ -72,20 +72,34 @@ class ROADWork4DParser(BaseDatasetParser):
         core = root / "core"
         if not core.is_dir():
             raise FileNotFoundError(f"Missing ROADWork4D core package at {core}")
-        names = {p.name for p in core.glob("*_snippet") if p.is_dir()}
-        split_names = set(splits)
-        if not split_names or split_names - {"roadwork4d_train", "roadwork4d_test"}:
-            raise ValueError(f"Unknown ROADWork4D E2E splits: {splits}")
         filters = Path(scenario_filters_root) if scenario_filters_root else root / "scenario_filters"
-        with (filters / "roadwork4d_clean_500.yaml").open() as f:
-            held_out = set(yaml.safe_load(f)["scenario_tokens"])
+
+        def tokens(filter_name: str) -> set[str]:
+            with (filters / f"{filter_name}.yaml").open() as f:
+                return set(yaml.safe_load(f)["scenario_tokens"])
+
+        e2e = tokens("roadwork4d_all")
+        cl_train = tokens("roadwork4d_clean_train")
+        evaluation = tokens("roadwork4d_clean_500")
+        e2e_train = e2e - evaluation
+        selections = {
+            "roadwork4d_e2e": e2e,
+            "roadwork4d_e2e_train": e2e_train,
+            "roadwork4d_e2e_only_train": e2e_train - cl_train,
+            "roadwork4d_cl": cl_train | evaluation,
+            "roadwork4d_cl_train": cl_train,
+            "roadwork4d_eval": evaluation,
+            "roadwork4d_train": e2e_train,
+            "roadwork4d_test": evaluation,
+        }
+        if not splits or set(splits) - selections.keys():
+            raise ValueError(f"Unknown ROADWork4D splits: {splits}")
+        names = set.union(*(selections[split] for split in splits))
+        names.intersection_update(p.name for p in core.glob("*_snippet") if p.is_dir())
         if scenario_filter is not None:
             if Path(scenario_filter).name != scenario_filter:
                 raise ValueError("Use a scenario filter name, e.g. roadwork4d_train_debug10")
-            with (filters / f"{scenario_filter}.yaml").open() as f:
-                names.intersection_update(yaml.safe_load(f)["scenario_tokens"])
-        by_name = {name: "roadwork4d_test" if name in held_out else "roadwork4d_train" for name in names}
-        names = {name for name, split in by_name.items() if split in split_names}
+            names.intersection_update(tokens(scenario_filter))
         if snippet_names is not None:
             unknown = set(snippet_names) - names
             if unknown:
@@ -94,10 +108,15 @@ class ROADWork4DParser(BaseDatasetParser):
         if not names:
             raise ValueError(f"No ROADWork4D snippets selected under {core} for {splits}")
 
-        self._logs = [
-            ROADWork4DLogParser(root, name, by_name[name], include_camera, include_depth, include_map)
-            for name in sorted(names)
-        ]
+        self._logs = []
+        for name in sorted(names):
+            if name in evaluation:
+                split = "roadwork4d_eval"
+            elif name in cl_train:
+                split = "roadwork4d_cl_train"
+            else:
+                split = "roadwork4d_e2e_only_train"
+            self._logs.append(ROADWork4DLogParser(root, name, split, include_camera, include_depth, include_map))
 
     def get_log_parsers(self) -> list[BaseLogParser]:
         return list(self._logs)
