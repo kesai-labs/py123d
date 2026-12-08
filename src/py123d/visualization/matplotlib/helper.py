@@ -9,6 +9,7 @@ from py123d.datatypes.sensors import PinholeCameraMetadata
 from py123d.datatypes.sensors.base_camera import BaseCameraMetadata, Camera, CameraID
 from py123d.datatypes.sensors.fisheye_mei_camera import FisheyeMEICameraMetadata
 from py123d.datatypes.sensors.ftheta_camera import FThetaCameraMetadata
+from py123d.datatypes.sensors.kannala_brandt_camera import KannalaBrandtCameraMetadata
 from py123d.datatypes.sensors.pinhole_camera import PinholeDistortion, PinholeIntrinsics
 from py123d.geometry.pose import PoseSE3
 
@@ -265,7 +266,7 @@ def undistort_camera(
     """Convert any camera to an undistorted pinhole camera.
 
     For pinhole cameras with distortion, the image is undistorted while preserving the
-    original focal length (K matrix). For f-theta and fisheye MEI cameras, the image is
+    original focal length (K matrix). For f-theta, Kannala-Brandt and fisheye MEI cameras, the image is
     remapped to a virtual pinhole camera derived from the original camera's field of view.
 
     If the camera is already an undistorted pinhole, it is returned unchanged.
@@ -280,7 +281,7 @@ def undistort_camera(
         result = camera
     elif isinstance(metadata, PinholeCameraMetadata):
         result = _undistort_pinhole_camera(camera, metadata, interpolation)
-    elif isinstance(metadata, FThetaCameraMetadata):
+    elif isinstance(metadata, (FThetaCameraMetadata, KannalaBrandtCameraMetadata)):
         result = _undistort_ftheta_camera(camera, metadata, interpolation)
     elif isinstance(metadata, FisheyeMEICameraMetadata):
         result = _undistort_fisheye_mei_camera(camera, metadata, interpolation)
@@ -403,10 +404,10 @@ def _remap_to_pinhole(
 
 def _undistort_ftheta_camera(
     camera: Camera,
-    metadata: FThetaCameraMetadata,
+    metadata: Union[FThetaCameraMetadata, KannalaBrandtCameraMetadata],
     interpolation: _InterpolationMode,
 ) -> Camera:
-    """Convert an f-theta camera to an undistorted pinhole camera."""
+    """Convert an f-theta (or Kannala-Brandt) camera to an undistorted pinhole camera with its field of view."""
     assert metadata.intrinsics is not None
     fov_x = metadata.fov_x
     fov_y = metadata.fov_y

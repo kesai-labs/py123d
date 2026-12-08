@@ -17,7 +17,7 @@ classifiers = [
     "License :: OSI Approved :: Apache Software License",
 ]
 name = "py123d"
-version = "0.8.0"
+version = "0.9.0"
 authors = [{ name = "Daniel Dauner", email = "daniel.dauner@gmail.com" }]
 description = "123D: An Open-Source Library for Multi-Modal Autonomous Driving Datasets"
 readme = "README.md"
@@ -126,6 +126,9 @@ examples = [
 ]
 shifts = [
     "protobuf>=6.31",
+]
+zod = [
+    "h5py",  # OxTS and vehicle data of ZOD Sequences and Drives
 ]
 
 [tool.uv]

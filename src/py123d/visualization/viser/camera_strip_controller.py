@@ -18,7 +18,7 @@ _IMAGE_SCALE_OPTIONS = ("1", "2", "4", "8")
 # camera id, so both f-theta and pinhole rigs are supported.
 _STRIP_SLOTS: Tuple[Tuple[str, Tuple[CameraID, ...]], ...] = (
     ("Front Left", (CameraID.FTCAM_L0, CameraID.PCAM_L0)),
-    ("Front", (CameraID.FTCAM_F0, CameraID.PCAM_F0)),
+    ("Front", (CameraID.FTCAM_F0, CameraID.PCAM_F0, CameraID.KBCAM_F0)),
     ("Front Right", (CameraID.FTCAM_R0, CameraID.PCAM_R0)),
 )
 

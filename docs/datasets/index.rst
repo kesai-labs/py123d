@@ -20,6 +20,7 @@ Each dataset entry includes installation instructions, available data types, kno
    nureasoning
    nuscenes
    once
+   opendv
    pandaset
    physical-ai-av
    roadwork4d
@@ -27,3 +28,4 @@ Each dataset entry includes installation instructions, available data types, kno
    truckdrive
    wod_motion
    wod_perception
+   zod

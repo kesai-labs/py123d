@@ -11,3 +11,4 @@ Sensors
    05_lidar
    06_radar
    07_depth_camera
+   08_kannala_brandt_camera
