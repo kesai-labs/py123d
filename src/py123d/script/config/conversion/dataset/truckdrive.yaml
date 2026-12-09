@@ -35,7 +35,7 @@ log_writer:
   sync_config:
     _target_: py123d.api.scene.arrow.arrow_log_writer.SyncConfig
     _convert_: 'all'
-    reference_column: lidar.lidar_merged.timestamp_us
+    reference_column: lidar.lidar_aevas_joined.timestamp_us
     direction: "forward"
 
 map_writer:

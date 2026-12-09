@@ -14,7 +14,7 @@
   <a href="https://github.com/kesai-labs/py123d/blob/main/LICENSE"><img alt="License" src="https://img.shields.io/badge/license-Apache--2.0-green"></a>
 </p>
 
-**One library for autonomous driving datasets.** 123D converts raw data from Argoverse 2, nuScenes, nuPlan, KITTI-360, PandaSet, ONCE, and Waymo into a unified [Apache Arrow](https://arrow.apache.org/) format, and then gives you a single API to read cameras, lidar, HD maps, and labels across all of them.
+**One library for autonomous driving datasets.** 123D converts raw data from Argoverse 2, nuScenes, nuPlan, KITTI-360, PandaSet, ONCE, TruckDrive, and Waymo into a unified [Apache Arrow](https://arrow.apache.org/) format, and then gives you a single API to read cameras, lidar, HD maps, and labels across all of them.
 
 ## 📰 News
 - **2026-12-08**: Added Datasets: [ZOD](https://zod.zenseact.com/), [ONCE](https://once-for-auto-driving.github.io/), [Shifts](https://arxiv.org/abs/2107.07455), [KITScenes Multimodal](https://arxiv.org/abs/2606.02956), [NuRec](https://huggingface.co/datasets/nvidia/PhysicalAI-Autonomous-Vehicles-NuRec), and [OpenDV-YouTube](https://arxiv.org/abs/2403.09630). Updated nuReasoning to the full release.
@@ -106,7 +106,7 @@ Task-specific packages built on top of 123D:
   </thead>
   <tbody>
     <tr>
-      <td rowspan="9"><b>Manual</b></td>
+      <td rowspan="10"><b>Manual</b></td>
       <td align="left"><a href="https://www.nuscenes.org/">nuScenes</a></td>
       <td>2020</td><td>5.6</td><td>100.9</td><td>1,000</td>
       <td>6&nbsp;/&nbsp;12</td><td>1&nbsp;/&nbsp;20</td>
@@ -159,6 +159,12 @@ Task-specific packages built on top of 123D:
       <td>2023</td><td>1.6</td><td>64.4</td><td>29</td>
       <td>1&nbsp;/&nbsp;10</td><td>3&nbsp;/&nbsp;9</td>
       <td>✗</td><td>✗</td><td>✗</td>
+    </tr>
+    <tr>
+      <td align="left"><a href="https://torc-ai.github.io/TruckDrive/">TruckDrive</a></td>
+      <td>2026</td><td>20.6</td><td>1,813.8</td><td>3,829</td>
+      <td>11-15&nbsp;/&nbsp;5-10</td><td>10&nbsp;/&nbsp;10</td>
+      <td>✓&nbsp;/&nbsp;5-10</td><td>✗</td><td>✓</td>
     </tr>
     <tr>
       <td rowspan="7"><b>Auto-labeled</b></td>
