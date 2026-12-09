@@ -24,6 +24,7 @@ class TestLidarID:
         assert LidarID.LIDAR_DOWN.value == 7
         assert LidarID.LIDAR_FRONT_LEFT.value == 8
         assert LidarID.LIDAR_FRONT_RIGHT.value == 9
+        assert LidarID.LIDAR_AEVAS_JOINED.value == 10
 
     def test_lidar_id_enum_names(self):
         """Test that LidarID enum members have correct names."""
@@ -37,6 +38,7 @@ class TestLidarID:
         assert LidarID.LIDAR_DOWN.name == "LIDAR_DOWN"
         assert LidarID.LIDAR_FRONT_LEFT.name == "LIDAR_FRONT_LEFT"
         assert LidarID.LIDAR_FRONT_RIGHT.name == "LIDAR_FRONT_RIGHT"
+        assert LidarID.LIDAR_AEVAS_JOINED.name == "LIDAR_AEVAS_JOINED"
 
     def test_lidar_id_from_value(self):
         """Test that LidarID can be created from integer values."""
@@ -50,6 +52,7 @@ class TestLidarID:
         assert LidarID(7) == LidarID.LIDAR_DOWN
         assert LidarID(8) == LidarID.LIDAR_FRONT_LEFT
         assert LidarID(9) == LidarID.LIDAR_FRONT_RIGHT
+        assert LidarID(10) == LidarID.LIDAR_AEVAS_JOINED
 
     def test_lidar_id_unique_values(self):
         """Test that all LidarID enum values are unique."""
@@ -58,7 +61,7 @@ class TestLidarID:
 
     def test_lidar_id_count(self):
         """Test that LidarID has expected number of members."""
-        assert len(LidarID) == 10
+        assert len(LidarID) == 11
 
 
 class TestLidarMetadata:

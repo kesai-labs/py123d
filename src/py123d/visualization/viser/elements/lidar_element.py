@@ -127,8 +127,10 @@ class LidarElement(ViewerElement):
 
         # One checkbox per available sensor, same style as the camera frustum checklist.
         server.gui.add_markdown("**Lidars**")
+        # Logs without the configured sensors (e.g. no merged lidar) start with all their lidars checked.
+        initial_ids = [lidar_id for lidar_id in self._config.ids if lidar_id in lidar_id_list] or lidar_id_list
         for lidar_id in lidar_id_list:
-            checkbox = server.gui.add_checkbox(lidar_id.serialize(lower=False), lidar_id in self._config.ids)
+            checkbox = server.gui.add_checkbox(lidar_id.serialize(lower=False), lidar_id in initial_ids)
             checkbox.on_update(self._on_sensor_selection_changed)
             self._gui_sensor_checkboxes[lidar_id] = checkbox
 
