@@ -64,6 +64,7 @@ py123d-download = "py123d.script.run_download:main"
 py123d-transcode = "py123d.script.run_transcode:main"
 
 [project.optional-dependencies]
+roadwork4d = ["h5py", "hdf5plugin"]
 dev = [
     "pyright",
     "ruff",
@@ -142,7 +143,7 @@ conflicts = [
 where = ["src"]
 
 [tool.setuptools.package-data]
-py123d = ["py.typed", "**/*.yaml", "**/*.yml", "**/*.proto", "**/*.xodr.gz", "parser/griffin/splits/*.json"]
+py123d = ["py.typed", "**/*.yaml", "**/*.yml", "**/*.proto", "**/*.xodr.gz", "parser/griffin/splits/*.json", "parser/roadwork4d/splits/LICENSE"]
 
 [project.urls]
 "Homepage" = "https://github.com/kesai-labs/py123d"

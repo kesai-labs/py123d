@@ -1,0 +1,50 @@
+parser:
+  _target_: py123d.parser.roadwork4d.roadwork4d_parser.ROADWork4DParser
+  _convert_: all
+  roadwork4d_data_root: ${dataset_paths.roadwork4d_data_root}
+  splits: [roadwork4d_e2e]
+  scenario_filters_root: null
+  scenario_filter: null
+  snippet_names: null
+  include_camera: true
+  include_depth: true
+  include_map: true
+  start_time_s: 5.0
+  end_time_s: 20.0
+
+log_writer_config:
+  _target_: py123d.api.scene.arrow.utils.log_writer_config.LogWriterConfig
+  _convert_: 'all'
+
+  force_log_conversion: ${force_log_conversion}
+  force_map_conversion: ${force_map_conversion}
+  async_conversion: ${async_conversion}
+
+  camera_store_option: "jpeg_binary"
+  lidar_store_option: "path"
+  lidar_codec: null
+
+  infer_ego_dynamics: true
+  infer_box_dynamics: true
+
+log_writer:
+  _target_: py123d.api.scene.arrow.arrow_log_writer.ArrowLogWriter
+  _convert_: 'all'
+  log_writer_config: ${dataset.log_writer_config}
+  logs_root: ${dataset_paths.py123d_logs_root}
+  sensors_root: ${dataset_paths.py123d_sensors_root}
+  ipc_compression: null
+  ipc_compression_level: null
+
+  sync_config:
+    _target_: py123d.api.scene.arrow.arrow_log_writer.SyncConfig
+    _convert_: 'all'
+    reference_column: ego_state_se3.timestamp_us
+    direction: "forward"
+
+map_writer:
+  _target_: py123d.api.map.arrow.arrow_map_writer.ArrowMapWriter
+  _convert_: 'all'
+  force_map_conversion: ${force_map_conversion}
+  maps_root: ${dataset_paths.py123d_maps_root}
+  logs_root: ${dataset_paths.py123d_logs_root}

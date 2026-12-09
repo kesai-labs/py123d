@@ -23,6 +23,7 @@ Each dataset entry includes installation instructions, available data types, kno
    opendv
    pandaset
    physical-ai-av
+   roadwork4d
    shifts
    truckdrive
    wod_motion
