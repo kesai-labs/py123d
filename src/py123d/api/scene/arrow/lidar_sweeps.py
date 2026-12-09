@@ -2,10 +2,11 @@
 (rig) frame, with each point's LiDAR, and the sweep that each box row belongs to.
 
 How a log stores a sweep differs by dataset. Some store all points of a sweep at the pose of the ego state on its sync
-row (AV2, nuScenes, PandaSet, WOD, KITTI-360, ZOD), others each point at its own capture time (PAI-AV in both
-releases). :class:`~py123d.datatypes.sensors.lidar.LidarMetadata` states it (``points_posed_at``), with the sensor's
-nominal sweep period and whether its extrinsic is known. Logs written before these fields state none of them;
-for those the facts are taken from the dataset's name (the ``*_BY_DATASET`` tables below).
+row (AV2, nuScenes, PandaSet, WOD, KITTI-360, ZOD), nuPlan at the pose at the sweep's start, others each point at its
+own capture time (PAI-AV in both releases). :class:`~py123d.datatypes.sensors.lidar.LidarMetadata` states it
+(``points_posed_at``), with the sensor's nominal sweep period and whether its extrinsic is known. Logs written before
+these fields state none of them; for those the facts are taken from the dataset's name (the ``*_BY_DATASET`` tables
+below).
 """
 
 from __future__ import annotations
@@ -30,10 +31,14 @@ from py123d.parser.zod.utils.zod_constants import ZOD_LIDAR_SWEEP_PERIOD_US
 
 #: ``LidarMetadata.points_posed_at`` of the logs written before it, by dataset. Checked on converted logs of each
 #: (8 Dec 2026): the ego state on a sweep's sync row lies at the time whose pose the points are in (0.0 ms off on AV2,
-#: nuScenes, WOD and KITTI-360, 0.2 ms on PandaSet); PAI-AV's points carry their own times.
+#: nuScenes, WOD and KITTI-360, 0.2 ms on PandaSet); PAI-AV's points carry their own times. On nuPlan the ego state on
+#: a sweep's sync row (the ego pose its lidar_pc row names) lies up to 5.5 ms from the sweep's start, and the points
+#: follow the pose at the start: registering consecutive sweeps placed with the poses at their starts leaves no
+#: residual that follows the ego states' offsets (slope 0.001 +- 0.008, 0: start, 1: ego state; 193 pairs, 9 logs).
 POINTS_POSED_AT_BY_DATASET: Dict[str, LidarPointsPosedAt] = {
     "av2-sensor": LidarPointsPosedAt.SYNC_EGO_STATE,
     "kitti360": LidarPointsPosedAt.SYNC_EGO_STATE,
+    "nuplan": LidarPointsPosedAt.SWEEP_START,
     "nuscenes": LidarPointsPosedAt.SYNC_EGO_STATE,
     "pandaset": LidarPointsPosedAt.SYNC_EGO_STATE,
     "wod-perception": LidarPointsPosedAt.SYNC_EGO_STATE,
@@ -86,8 +91,8 @@ def read_lidar_sweep(
     """The sweep in row ``index`` of a LiDAR's table, motion-compensated to its end.
 
     Each point is placed in the world with the pose it is stored in (``points_posed_at``: the pose of the ego state on
-    the sweep's sync row, or the pose at its own capture time) and brought back into the IMU frame at the sweep's
-    end. Times up to ``MAX_POSE_CLAMP_US`` outside the pose track take the pose at its nearest end.
+    the sweep's sync row, at the sweep's start, or at its own capture time) and brought back into the IMU frame at the
+    sweep's end. Times up to ``MAX_POSE_CLAMP_US`` outside the pose track take the pose at its nearest end.
 
     :param log_dir: The log directory.
     :param index: The row of the sweep in the LiDAR's table.
@@ -129,6 +134,8 @@ def read_lidar_sweep(
             continue
         if posed is LidarPointsPosedAt.SYNC_EGO_STATE:
             pose_times_us[points] = _sync_ego_state_time_us(log_dir, key, index)
+        elif posed is LidarPointsPosedAt.SWEEP_START:
+            pose_times_us[points] = start_us
         elif timestamps_us is None:
             raise ValueError(f"{log_dir}: the points of {key} are stored at their capture time, which the log lacks")
         else:
