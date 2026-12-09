@@ -17,6 +17,7 @@ from py123d.datatypes import (
     EgoStateSE3,
     LidarID,
     LidarMetadata,
+    LidarPointsPosedAt,
     LogMetadata,
     Timestamp,
 )
@@ -494,6 +495,7 @@ def _open_clip_context(sequence_manifest_path: Path) -> _ClipContext:
                 lidar_name=NCORE_LIDAR_SENSOR_ID,
                 lidar_id=LidarID.LIDAR_TOP,
                 lidar_to_imu_se3=lidar_to_rig,
+                points_posed_at=LidarPointsPosedAt.POINT_TIME,  # each point in the rig frame at its own capture time
             ),
         }
     )

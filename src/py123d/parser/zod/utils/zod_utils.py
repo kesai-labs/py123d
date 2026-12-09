@@ -11,7 +11,7 @@ import numpy as np
 import numpy.typing as npt
 
 from py123d.datatypes.sensors.kannala_brandt_camera import KannalaBrandtCameraMetadata, KannalaBrandtDistortion
-from py123d.datatypes.sensors.lidar import LidarMergedMetadata, LidarMetadata
+from py123d.datatypes.sensors.lidar import LidarMergedMetadata, LidarMetadata, LidarPointsPosedAt
 from py123d.datatypes.sensors.pinhole_camera import PinholeIntrinsics
 from py123d.datatypes.sensors.radar import RadarMetadata
 from py123d.geometry import BoundingBoxSE3Index, PoseSE3
@@ -27,6 +27,7 @@ from py123d.parser.zod.utils.zod_constants import (
     ZOD_BOX_DETECTION_LABELS,
     ZOD_CAMERA_ID,
     ZOD_LIDAR_DIODE_RANGES,
+    ZOD_LIDAR_SWEEP_PERIOD_US,
     ZOD_MAX_BOX_RANGE_M,
     ZOD_MAX_POSE_EXTRAPOLATION_US,
     ZOD_RADAR_ID,
@@ -64,7 +65,14 @@ def zod_lidar_merged_metadata(lidar_to_ego: npt.NDArray[np.float64]) -> LidarMer
     lidar_to_imu_se3 = PoseSE3.from_transformation_matrix(lidar_to_ego)
     return LidarMergedMetadata(
         {
-            lidar_id: LidarMetadata(lidar_name=lidar_name, lidar_id=lidar_id, lidar_to_imu_se3=lidar_to_imu_se3)
+            # every scan is moved into the pose of its sweep time (zod_sensor_io), its sync row's ego state
+            lidar_id: LidarMetadata(
+                lidar_name=lidar_name,
+                lidar_id=lidar_id,
+                lidar_to_imu_se3=lidar_to_imu_se3,
+                points_posed_at=LidarPointsPosedAt.SYNC_EGO_STATE,
+                sweep_period_us=ZOD_LIDAR_SWEEP_PERIOD_US,
+            )
             for lidar_id, lidar_name, _, _ in ZOD_LIDAR_DIODE_RANGES
         }
     )
