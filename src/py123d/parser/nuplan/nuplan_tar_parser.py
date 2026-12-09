@@ -38,6 +38,7 @@ from py123d.common.utils.dependencies import check_dependencies
 from py123d.datatypes import (
     CameraID,
     LidarMetadata,
+    LidarPointsPosedAt,
     PinholeCameraMetadata,
     PinholeDistortion,
     PinholeIntrinsics,
@@ -302,6 +303,8 @@ class NuplanTarLogParser(NuplanLogParser):
                     lidar_name=lidar_type.serialize(),
                     lidar_id=lidar_type,
                     lidar_to_imu_se3=PoseSE3.identity(),  # NOTE: Lidar extrinsics are unknown in nuPlan
+                    extrinsic_is_known=False,
+                    points_posed_at=LidarPointsPosedAt.SWEEP_START,  # the pose at lidar_pc.timestamp
                 )
         return LidarMergedMetadata(metadata)
 

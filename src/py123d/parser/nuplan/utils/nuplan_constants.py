@@ -120,7 +120,9 @@ NUPLAN_ROLLING_SHUTTER_S: Final[Timestamp] = Timestamp.from_s(1 / 60)
 NUPLAN_LIDAR_SWEEP_DURATION_US: Final[int] = 50_000  # 50ms at 20Hz
 
 # NOTE: These parameters are mostly available in nuPlan, except for the rear_axle_to_center_vertical.
-# The value is estimated based the Lidar point cloud.
+# The value is estimated based the Lidar point cloud: the road lies 0.325 m below the IMU frame's origin (the commonest
+# height of the points in the vehicle's lane 5-15 m ahead and behind, median over 30 logs of 11 vehicles, interquartile
+# range -0.335..-0.315 m; 8 Dec 2026), so the vehicle's centre lies height / 2 above it.
 # [1] https://en.wikipedia.org/wiki/Chrysler_Pacifica_(minivan)
 NUPLAN_EGO_STATE_SE3_METADATA = EgoStateSE3Metadata(
     vehicle_name="nuplan_chrysler_pacifica",
@@ -128,7 +130,7 @@ NUPLAN_EGO_STATE_SE3_METADATA = EgoStateSE3Metadata(
     length=5.176,
     height=1.777,
     wheel_base=3.089,
-    center_to_imu_se3=PoseSE3(x=1.461, y=0.0, z=0.45, qw=1.0, qx=0.0, qy=0.0, qz=0.0),
+    center_to_imu_se3=PoseSE3(x=1.461, y=0.0, z=0.56, qw=1.0, qx=0.0, qy=0.0, qz=0.0),
     rear_axle_to_imu_se3=PoseSE3.identity(),
 )
 

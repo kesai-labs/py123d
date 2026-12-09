@@ -26,6 +26,7 @@ from py123d.datatypes import (
     EgoStateSE3,
     LidarID,
     LidarMetadata,
+    LidarPointsPosedAt,
     PinholeCameraMetadata,
     PinholeDistortion,
     PinholeIntrinsics,
@@ -218,6 +219,8 @@ def get_nuscenes_lidar_merged_metadata(
         lidar_id=LidarID.LIDAR_TOP,
         lidar_to_imu_se3=lidar_to_imu_se3,
         segmentation_label_class=segmentation_label_class,
+        # a sweep's points are in the ego pose of its time stamp, its sync row's
+        points_posed_at=LidarPointsPosedAt.SYNC_EGO_STATE,
     )
     return LidarMergedMetadata(metadata)
 

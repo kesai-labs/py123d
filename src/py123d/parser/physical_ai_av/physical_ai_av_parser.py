@@ -17,6 +17,7 @@ from py123d.datatypes import (
     EgoStateSE3,
     LidarID,
     LidarMetadata,
+    LidarPointsPosedAt,
     LogMetadata,
     Timestamp,
 )
@@ -605,6 +606,7 @@ def _get_lidar_metadata(data_root: Path, clip_id: str, chunk: int) -> LidarMerge
             lidar_name="lidar_top_360fov",
             lidar_id=LidarID.LIDAR_TOP,
             lidar_to_imu_se3=lidar_to_imu,
+            points_posed_at=LidarPointsPosedAt.POINT_TIME,  # each point in the rig frame at its own capture time
         ),
     }
     return LidarMergedMetadata(metadata_dict)
