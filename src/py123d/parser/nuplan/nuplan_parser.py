@@ -19,6 +19,7 @@ from py123d.datatypes import (
     EgoStateSE3,
     LidarID,
     LidarMetadata,
+    LidarPointsPosedAt,
     LogMetadata,
     PinholeCameraMetadata,
     PinholeDistortion,
@@ -573,6 +574,9 @@ def _get_nuplan_lidar_merged_metadata(
                 lidar_name=lidar_type.serialize(),  # NOTE: nuPlan does not have specific names for the Lidars
                 lidar_id=lidar_type,
                 lidar_to_imu_se3=PoseSE3.identity(),  # NOTE: Lidar extrinsic are unknown
+                extrinsic_is_known=False,
+                # a sweep is in the pose at its start (lidar_pc.timestamp), not of its lidar_pc row's ego pose
+                points_posed_at=LidarPointsPosedAt.SWEEP_START,
             )
     return LidarMergedMetadata(metadata)
 

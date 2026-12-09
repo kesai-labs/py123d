@@ -41,6 +41,7 @@ from ..conftest import make_box_detections_metadata, make_log_metadata
 
 SYNC_EGO_STATE = LidarPointsPosedAt.SYNC_EGO_STATE
 POINT_TIME = LidarPointsPosedAt.POINT_TIME
+SWEEP_START = LidarPointsPosedAt.SWEEP_START
 SPEED_M_S = 10.0
 YAW_RATE_RAD_S = 0.5
 SWEEP_US = 100_000
@@ -138,6 +139,11 @@ def _compensated_sweeps() -> List[Tuple[np.ndarray, dict]]:
     return [(_world_to_rig(WORLD_POINTS, _sweep_start_us(i) + POSE_INTO_SWEEP_US), {}) for i in range(NUM_SWEEPS)]
 
 
+def _sweeps_posed_at_start() -> List[Tuple[np.ndarray, dict]]:
+    """Every sweep's points in the rig pose at its start, ``POSE_INTO_SWEEP_US`` before its sync row's ego state."""
+    return [(_world_to_rig(WORLD_POINTS, _sweep_start_us(i)), {}) for i in range(NUM_SWEEPS)]
+
+
 def _point_times_us(index: int) -> np.ndarray:
     return _sweep_start_us(index) + np.array([0, 30_000, 70_000, SWEEP_US])
 
@@ -177,6 +183,10 @@ class TestMotionCompensation:
         np.testing.assert_allclose(sweep.xyz, _expected_at_end(1), atol=1e-4)
         np.testing.assert_array_equal(sweep.timestamps_us, _point_times_us(1))
 
+    def test_points_stored_in_the_pose_at_the_sweep_start_come_back_in_the_rig_at_the_sweep_end(self, tmp_path: Path):
+        log_dir = _write_log(tmp_path, "test-dataset", _merged(points_posed_at=SWEEP_START), _sweeps_posed_at_start())
+        np.testing.assert_allclose(read_lidar_sweep(log_dir, 1).xyz, _expected_at_end(1), atol=1e-4)
+
     def test_the_caller_s_poses_replace_the_log_s(self, tmp_path: Path):
         """With the caller's track of a rig standing still, the points stay where they are stored."""
         log_dir = _write_log(tmp_path, "test-dataset", _merged(points_posed_at=POINT_TIME), _raw_sweeps())
@@ -201,6 +211,10 @@ class TestFallbackByDatasetName:
 
     def test_a_dataset_that_stores_compensated_sweeps(self, tmp_path: Path):
         log_dir = _write_log(tmp_path, "wod-perception", _merged(), _compensated_sweeps())
+        np.testing.assert_allclose(read_lidar_sweep(log_dir, 1).xyz, _expected_at_end(1), atol=1e-4)
+
+    def test_nuplan_stores_its_sweeps_in_the_pose_at_their_start(self, tmp_path: Path):
+        log_dir = _write_log(tmp_path, "nuplan", _merged(), _sweeps_posed_at_start())
         np.testing.assert_allclose(read_lidar_sweep(log_dir, 1).xyz, _expected_at_end(1), atol=1e-4)
 
     def test_an_unknown_dataset_without_the_fact_is_refused(self, tmp_path: Path):

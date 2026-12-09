@@ -106,6 +106,10 @@ class LidarPointsPosedAt(SerialIntEnum):
     POINT_TIME = 1
     """Each point at the pose at its own capture time (:attr:`LidarFeature.TIMESTAMPS`)."""
 
+    SWEEP_START = 2
+    """All points of a sweep at the pose at the sweep's start (:attr:`Lidar.timestamp_start`), for logs whose sync
+    row holds an ego state of another time (nuPlan)."""
+
 
 class LidarMetadata(BaseModalityMetadata):
     """Metadata for Lidar sensor, static for a given sensor."""
