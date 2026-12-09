@@ -20,6 +20,7 @@ from py123d.datatypes import (
     EgoStateSE3,
     LidarID,
     LidarMetadata,
+    LidarPointsPosedAt,
     LogMetadata,
     PinholeCameraMetadata,
     PinholeDistortion,
@@ -399,6 +400,7 @@ def _get_wod_perception_lidar_merged_metadata(
             lidar_id=lidar_type,
             lidar_to_imu_se3=extrinsic,
             segmentation_label_class=segmentation_label_class,
+            points_posed_at=LidarPointsPosedAt.SYNC_EGO_STATE,  # the points of a frame are in its pose, its sync row's
         )
 
     return LidarMergedMetadata(laser_metadatas)

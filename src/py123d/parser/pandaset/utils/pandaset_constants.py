@@ -1,7 +1,7 @@
 from typing import Dict, List
 
 from py123d.datatypes.detections.box_detections_metadata import BoxDetectionsSE3Metadata
-from py123d.datatypes.sensors.lidar import LidarID, LidarMergedMetadata, LidarMetadata
+from py123d.datatypes.sensors.lidar import LidarID, LidarMergedMetadata, LidarMetadata, LidarPointsPosedAt
 from py123d.datatypes.sensors.pinhole_camera import CameraID, PinholeDistortion, PinholeIntrinsics
 from py123d.datatypes.vehicle_state.ego_state_metadata import EgoStateSE3Metadata
 from py123d.geometry import PoseSE3
@@ -286,6 +286,8 @@ def _build_pandaset_lidar_merged_metadata() -> LidarMergedMetadata:
             lidar_id=lidar_type,
             lidar_to_imu_se3=extrinsic_to_imu(PANDASET_LIDAR_EXTRINSICS[lidar_name]),
             segmentation_label_class=segmentation_label_class,
+            # the world points are moved into the ego pose of the sync row
+            points_posed_at=LidarPointsPosedAt.SYNC_EGO_STATE,
         )
     return LidarMergedMetadata(lidar_metadata)
 
