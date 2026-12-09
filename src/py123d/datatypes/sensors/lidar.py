@@ -95,10 +95,31 @@ LIDAR_FEATURE_DTYPES: Dict[LidarFeature, Type] = {
 }
 
 
+class LidarPointsPosedAt(SerialIntEnum):
+    """The moment whose ego pose a log stores the points of a Lidar sweep in: each point lies in the IMU frame at the
+    ego pose of that moment."""
+
+    SYNC_EGO_STATE = 0
+    """All points of a sweep at the pose of the ego state on the sweep's sync row (the sweep is motion compensated
+    to that pose)."""
+
+    POINT_TIME = 1
+    """Each point at the pose at its own capture time (:attr:`LidarFeature.TIMESTAMPS`)."""
+
+
 class LidarMetadata(BaseModalityMetadata):
     """Metadata for Lidar sensor, static for a given sensor."""
 
-    __slots__ = ("_lidar_name", "_lidar_id", "_lidar_to_imu_se3", "_segmentation_label_class", "_has_arrival_time")
+    __slots__ = (
+        "_lidar_name",
+        "_lidar_id",
+        "_lidar_to_imu_se3",
+        "_segmentation_label_class",
+        "_has_arrival_time",
+        "_points_posed_at",
+        "_sweep_period_us",
+        "_extrinsic_is_known",
+    )
 
     def __init__(
         self,
@@ -107,6 +128,9 @@ class LidarMetadata(BaseModalityMetadata):
         lidar_to_imu_se3: PoseSE3 = PoseSE3.identity(),
         segmentation_label_class: Optional[Type[LidarSegmentationLabel]] = None,
         has_arrival_time: bool = False,
+        points_posed_at: Optional[LidarPointsPosedAt] = None,
+        sweep_period_us: Optional[int] = None,
+        extrinsic_is_known: bool = True,
     ):
         """Initialize Lidar metadata.
 
@@ -120,12 +144,22 @@ class LidarMetadata(BaseModalityMetadata):
             (see :attr:`~py123d.datatypes.BaseModality.arrival_timestamp`) in the column
             ``<modality_key>.arrival_us``. Logs written without it leave it False and have no
             such column.
+        :param points_posed_at: The moment whose ego pose the log stores the points of a sweep in (see
+            :class:`LidarPointsPosedAt`). None: not stated (logs written before this field);
+            :mod:`py123d.api.scene.arrow.lidar_sweeps` then goes by the dataset.
+        :param sweep_period_us: The sensor's nominal time from one sweep to the next, for logs that keep only some of
+            its sweeps (ZOD Frames), so that it cannot be read off the sweep times. None: not stated.
+        :param extrinsic_is_known: False when the dataset does not publish the sensor's extrinsic, and
+            ``lidar_to_imu_se3`` is a stand-in (nuPlan: identity, its points are given in the IMU frame).
         """
         self._lidar_name = lidar_name
         self._lidar_id = lidar_id
         self._lidar_to_imu_se3 = lidar_to_imu_se3
         self._segmentation_label_class = segmentation_label_class
         self._has_arrival_time = has_arrival_time
+        self._points_posed_at = points_posed_at
+        self._sweep_period_us = sweep_period_us
+        self._extrinsic_is_known = extrinsic_is_known
 
     @property
     def lidar_name(self) -> str:
@@ -153,6 +187,21 @@ class LidarMetadata(BaseModalityMetadata):
         return self._has_arrival_time
 
     @property
+    def points_posed_at(self) -> Optional[LidarPointsPosedAt]:
+        """The moment whose ego pose the points of a sweep are stored in, if stated."""
+        return self._points_posed_at
+
+    @property
+    def sweep_period_us(self) -> Optional[int]:
+        """The sensor's nominal time from one sweep to the next, if stated."""
+        return self._sweep_period_us
+
+    @property
+    def extrinsic_is_known(self) -> bool:
+        """False when ``lidar_to_imu_se3`` is a stand-in for an extrinsic the dataset does not publish."""
+        return self._extrinsic_is_known
+
+    @property
     def modality_type(self) -> ModalityType:
         return ModalityType.LIDAR
 
@@ -173,12 +222,16 @@ class LidarMetadata(BaseModalityMetadata):
         qualified_name = data_dict.get("segmentation_label_class")
         if qualified_name is not None:
             segmentation_label_class = resolve_lidar_segmentation_label_class(qualified_name)
+        points_posed_at = data_dict.get("points_posed_at")
         return LidarMetadata(
             lidar_name=data_dict["lidar_name"],
             lidar_id=LidarID(data_dict["lidar_id"]),
             lidar_to_imu_se3=PoseSE3.from_list(data_dict["lidar_to_imu_se3"]),
             segmentation_label_class=segmentation_label_class,
             has_arrival_time=data_dict.get("has_arrival_time", False),
+            points_posed_at=None if points_posed_at is None else LidarPointsPosedAt.from_arbitrary(points_posed_at),
+            sweep_period_us=data_dict.get("sweep_period_us"),
+            extrinsic_is_known=data_dict.get("extrinsic_is_known", True),
         )
 
     def to_dict(self) -> Dict[str, Any]:
@@ -200,6 +253,12 @@ class LidarMetadata(BaseModalityMetadata):
         # Only written when set, so the metadata of a log without arrival times is unchanged.
         if self._has_arrival_time:
             data_dict["has_arrival_time"] = True
+        if self._points_posed_at is not None:
+            data_dict["points_posed_at"] = self._points_posed_at.serialize()
+        if self._sweep_period_us is not None:
+            data_dict["sweep_period_us"] = self._sweep_period_us
+        if not self._extrinsic_is_known:
+            data_dict["extrinsic_is_known"] = False
         return data_dict
 
 
