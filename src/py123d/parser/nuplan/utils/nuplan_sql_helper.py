@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Iterator, List, Optional
-
-if TYPE_CHECKING:
-    import sqlite3
+from typing import Iterator, List, Tuple
 
 import numpy as np
+import numpy.typing as npt
 
 from py123d.common.utils.dependencies import check_dependencies
 from py123d.datatypes.detections.box_detections import BoxDetectionAttributes, BoxDetectionSE3
@@ -15,7 +13,7 @@ from py123d.geometry.utils.rotation_utils import slerp_quaternion_arrays
 from py123d.parser.nuplan.utils.nuplan_constants import NUPLAN_DETECTION_NAME_DICT
 
 check_dependencies(modules=["nuplan"], optional_name="nuplan")
-from nuplan.database.nuplan_db.query_session import execute_many, execute_one
+from nuplan.database.nuplan_db.query_session import execute_many
 
 
 def get_box_detections_for_lidarpc_token_from_db(log_file: str, token: str) -> List[BoxDetectionSE3]:
@@ -77,60 +75,53 @@ def get_box_detections_for_lidarpc_token_from_db(log_file: str, token: str) -> L
     return box_detections
 
 
-def _row_to_pose_se3(row: sqlite3.Row) -> PoseSE3:
-    """Converts a database row with x, y, z, qw, qx, qy, qz columns to a :class:`PoseSE3`."""
-    return PoseSE3(x=row["x"], y=row["y"], z=row["z"], qw=row["qw"], qx=row["qx"], qy=row["qy"], qz=row["qz"])
+def get_all_ego_poses_from_db(log_file: str) -> Tuple[npt.NDArray[np.int64], npt.NDArray[np.float64]]:
+    """Reads all ego poses of a log, sorted by timestamp, for :func:`interpolate_ego_pose`.
+
+    :param log_file: Path to the nuPlan ``.db`` log file.
+    :return: Timestamps in microseconds (N,) and poses as x, y, z, qw, qx, qy, qz rows (N, 7).
+    """
+    rows = execute_many(
+        "SELECT ep.x, ep.y, ep.z, ep.qw, ep.qx, ep.qy, ep.qz, ep.timestamp FROM ego_pose AS ep ORDER BY ep.timestamp",
+        (),
+        log_file,
+    )
+    table = [tuple(row) for row in rows]
+    if len(table) == 0:
+        raise ValueError(f"No ego poses found in log file {log_file}")
+    timestamps = np.array([row[7] for row in table], dtype=np.int64)
+    poses = np.array([row[:7] for row in table], dtype=np.float64)
+    return timestamps, poses
 
 
-def get_interpolated_ego_pose_from_db(log_file: str, timestamp_us: int) -> PoseSE3:
-    """Interpolates the ego pose at an arbitrary timestamp by querying the two bracketing ego poses from the database.
+def interpolate_ego_pose(
+    timestamps: npt.NDArray[np.int64], poses: npt.NDArray[np.float64], timestamp_us: int
+) -> PoseSE3:
+    """Interpolates the ego pose at an arbitrary timestamp between the two bracketing ego poses.
 
     Uses linear interpolation for position and SLERP for orientation. If the timestamp falls exactly on an ego pose
     or outside the range, the nearest boundary pose is returned.
 
-    :param log_file: Path to the nuPlan ``.db`` log file.
+    :param timestamps: Sorted, unique ego pose timestamps in microseconds, from :func:`get_all_ego_poses_from_db`.
+    :param poses: Ego poses as x, y, z, qw, qx, qy, qz rows, from :func:`get_all_ego_poses_from_db`.
     :param timestamp_us: Target timestamp in microseconds.
     :return: Interpolated ego pose as a :class:`PoseSE3`.
     """
-    _EGO_POSE_COLS = "ep.x, ep.y, ep.z, ep.qw, ep.qx, ep.qy, ep.qz, ep.timestamp"
+    # The last pose at or before the timestamp, and the first pose after it
+    after = int(np.searchsorted(timestamps, timestamp_us, side="right"))
+    before = after - 1
 
-    before_row: Optional[sqlite3.Row] = execute_one(
-        f"SELECT {_EGO_POSE_COLS} FROM ego_pose AS ep WHERE ep.timestamp <= ? ORDER BY ep.timestamp DESC LIMIT 1",
-        (timestamp_us,),
-        log_file,
-    )
-    after_row: Optional[sqlite3.Row] = execute_one(
-        f"SELECT {_EGO_POSE_COLS} FROM ego_pose AS ep WHERE ep.timestamp > ? ORDER BY ep.timestamp ASC LIMIT 1",
-        (timestamp_us,),
-        log_file,
-    )
+    if before < 0:
+        return PoseSE3.from_array(poses[after])
+    if after == len(timestamps) or int(timestamps[before]) == timestamp_us:
+        return PoseSE3.from_array(poses[before])
 
-    # Resolve which row(s) to use: boundary clamp, exact match, or interpolation
-    if before_row is None and after_row is None:
-        raise ValueError(f"No ego poses found in log file {log_file}")
-
-    if before_row is None:
-        assert after_row is not None
-        pose = _row_to_pose_se3(after_row)
-    elif after_row is None or before_row["timestamp"] == timestamp_us:
-        pose = _row_to_pose_se3(before_row)
-    else:
-        # Interpolate between the two bracketing poses
-        t0 = int(before_row["timestamp"])
-        t1 = int(after_row["timestamp"])
-        alpha = float(timestamp_us - t0) / float(t1 - t0)
-
-        pos_before = np.array([before_row["x"], before_row["y"], before_row["z"]], dtype=np.float64)
-        pos_after = np.array([after_row["x"], after_row["y"], after_row["z"]], dtype=np.float64)
-        position = (1.0 - alpha) * pos_before + alpha * pos_after
-
-        q_before = np.array([before_row["qw"], before_row["qx"], before_row["qy"], before_row["qz"]], dtype=np.float64)
-        q_after = np.array([after_row["qw"], after_row["qx"], after_row["qy"], after_row["qz"]], dtype=np.float64)
-        quaternion = slerp_quaternion_arrays(q_before, q_after, np.array(alpha))
-
-        pose = PoseSE3.from_R_t(rotation=quaternion, translation=position)
-
-    return pose
+    t0 = int(timestamps[before])
+    t1 = int(timestamps[after])
+    alpha = float(timestamp_us - t0) / float(t1 - t0)
+    position = (1.0 - alpha) * poses[before, :3] + alpha * poses[after, :3]
+    quaternion = slerp_quaternion_arrays(poses[before, 3:], poses[after, 3:], np.array(alpha))
+    return PoseSE3.from_R_t(rotation=quaternion, translation=position)
 
 
 # ------------------------------------------------------------------------------------------------------------------

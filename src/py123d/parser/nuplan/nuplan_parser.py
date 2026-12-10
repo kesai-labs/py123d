@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Dict, Final, Iterator, List, Optional, Tuple, Union
 
 import numpy as np
+import numpy.typing as npt
 import yaml
 
 import py123d.parser.nuplan.utils as nuplan_utils
@@ -57,8 +58,9 @@ from py123d.parser.nuplan.utils.nuplan_constants import (
     NUPLAN_TRAFFIC_STATUS_DICT,
 )
 from py123d.parser.nuplan.utils.nuplan_sql_helper import (
+    get_all_ego_poses_from_db,
     get_box_detections_for_lidarpc_token_from_db,
-    get_interpolated_ego_pose_from_db,
+    interpolate_ego_pose,
     iter_all_box_detections_from_db,
     iter_all_ego_poses_from_db,
     iter_all_images_from_db,
@@ -291,6 +293,7 @@ class NuplanLogParser(BaseLogParser):
             step_interval: int = int(TARGET_DT / NUPLAN_DEFAULT_DT)
             offset = _get_ideal_lidar_pc_offset(self._source_log_path, nuplan_log_db)
             num_steps = len(nuplan_log_db.lidar_pc)
+            ego_poses = get_all_ego_poses_from_db(str(self._source_log_path)) if pinhole_camera_metadatas else None
 
             for lidar_pc_index in range(offset, num_steps, step_interval):
                 nuplan_lidar_pc = nuplan_log_db.lidar_pc[lidar_pc_index]
@@ -307,6 +310,7 @@ class NuplanLogParser(BaseLogParser):
                     source_log_path=self._source_log_path,
                     nuplan_sensor_root=self._nuplan_sensor_root,
                     metadatas=pinhole_camera_metadatas,
+                    ego_poses=ego_poses,
                 )
                 parsed_lidar = _extract_nuplan_lidar_data(
                     nuplan_lidar_pc=nuplan_lidar_pc,
@@ -462,8 +466,12 @@ class NuplanLogParser(BaseLogParser):
         and composed with the static camera-to-IMU extrinsic to produce a camera-to-global pose.
         """
         pinhole_camera_metadatas = _get_nuplan_camera_metadata(self._source_log_path, self._nuplan_sensor_root)
+        if not pinhole_camera_metadatas:
+            return
+
         channel_to_camera_id = {str(v.value): k for k, v in NUPLAN_CAMERA_MAPPING.items()}
         log_file = str(self._source_log_path)
+        ego_poses = get_all_ego_poses_from_db(log_file)
 
         for row in iter_all_images_from_db(log_file):
             channel = row["channel"]
@@ -483,7 +491,7 @@ class NuplanLogParser(BaseLogParser):
 
             # Interpolate ego pose at the rolling-shutter-compensated camera timestamp
             compensated_timestamp_us = row["timestamp"] + NUPLAN_ROLLING_SHUTTER_S.time_us
-            ego_pose = get_interpolated_ego_pose_from_db(log_file, compensated_timestamp_us)
+            ego_pose = interpolate_ego_pose(*ego_poses, compensated_timestamp_us)
             camera_to_global_se3 = rel_to_abs_se3(
                 origin=ego_pose,
                 pose_se3=camera_metadata.camera_to_imu_se3,
@@ -657,6 +665,7 @@ def _extract_nuplan_cameras(
     source_log_path: Path,
     nuplan_sensor_root: Path,
     metadatas: Dict[CameraID, PinholeCameraMetadata],
+    ego_poses: Optional[Tuple[npt.NDArray[np.int64], npt.NDArray[np.float64]]],
 ) -> List[ParsedCamera]:
     """Extracts the nuPlan camera data for cameras associated with a given lidar sweep.
 
@@ -668,8 +677,12 @@ def _extract_nuplan_cameras(
     :param source_log_path: Path to the source log ``.db`` file.
     :param nuplan_sensor_root: Root directory of the nuPlan sensor data.
     :param metadatas: Camera metadata dict keyed by :class:`CameraID`.
+    :param ego_poses: Timestamps and poses of the log, from :func:`get_all_ego_poses_from_db`; None without cameras.
     :return: List of :class:`ParsedCamera` for all matched camera images.
     """
+    if ego_poses is None:
+        return []
+
     camera_data_list: List[ParsedCamera] = []
     log_file = str(source_log_path)
 
@@ -692,7 +705,7 @@ def _extract_nuplan_cameras(
 
         # Interpolate ego pose at the rolling-shutter-compensated camera timestamp
         compensated_timestamp_us = image.timestamp + NUPLAN_ROLLING_SHUTTER_S.time_us  # type: ignore
-        ego_pose = get_interpolated_ego_pose_from_db(log_file, compensated_timestamp_us)
+        ego_pose = interpolate_ego_pose(*ego_poses, compensated_timestamp_us)
         camera_to_global_se3 = rel_to_abs_se3(
             origin=ego_pose,
             pose_se3=metadatas[camera_type].camera_to_imu_se3,
