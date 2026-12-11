@@ -43,6 +43,7 @@ from py123d.parser.nuscenes.utils.nuscenes_constants import (
     NUSCENES_BOX_DETECTIONS_SE3_METADATA,
     NUSCENES_CAMERA_IDS,
     NUSCENES_DETECTION_NAME_DICT,
+    NUSCENES_LIDAR_MODEL,
     NUSCENES_LIDAR_SWEEP_DURATION_US,
     NUSCENES_RADAR_IDS,
 )
@@ -218,6 +219,7 @@ def get_nuscenes_lidar_merged_metadata(
         lidar_id=LidarID.LIDAR_TOP,
         lidar_to_imu_se3=lidar_to_imu_se3,
         segmentation_label_class=segmentation_label_class,
+        lidar_model=NUSCENES_LIDAR_MODEL,
     )
     return LidarMergedMetadata(metadata)
 

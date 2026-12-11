@@ -24,6 +24,7 @@ from py123d.common.io.lidar.point_cloud_codec_registry import (
     decode_point_cloud,
     encode_codec_metadata,
     encode_point_cloud,
+    get_point_cloud_codec,
     point_cloud_codec_metadata,
     point_cloud_codec_names,
 )
@@ -72,6 +73,11 @@ class ArrowLidarWriter(ArrowBaseModalityWriter):
             int(lidar_id.value): lidar_metadata.lidar_to_imu_se3.tolist()
             for lidar_id, lidar_metadata in lidar_metadatas.items()
         }
+        self._lidar_models = {
+            int(lidar_id.value): lidar_metadata.lidar_model
+            for lidar_id, lidar_metadata in lidar_metadatas.items()
+            if lidar_metadata.lidar_model is not None
+        }
         self._executor: Optional[ThreadPoolExecutor] = None
         self._pending: Deque[Tuple["Future[Optional[bytes]]", Dict[str, Any]]] = deque()
         self._max_pending = 2 * encode_threads
@@ -98,7 +104,7 @@ class ArrowLidarWriter(ArrowBaseModalityWriter):
         if metadata.has_arrival_time:
             schema_list.append(get_arrival_time_field(metadata.modality_key))
         schema = add_metadata_to_arrow_schema(pa.schema(schema_list), metadata)
-        if lidar_store_option == "binary" and lidar_codec == "kedec":
+        if lidar_store_option == "binary" and get_point_cloud_codec(lidar_codec).version is not None:
             description = point_cloud_codec_metadata(lidar_codec, self._lidar_codec_config)
             schema = schema.with_metadata({**schema.metadata, CODEC_METADATA_KEY: encode_codec_metadata(description)})
         super().__init__(
@@ -218,6 +224,7 @@ class ArrowLidarWriter(ArrowBaseModalityWriter):
             point_cloud_features,
             config=self._lidar_codec_config,
             sensor_poses=self._sensor_poses,
+            lidar_models=self._lidar_models,
         )
 
 

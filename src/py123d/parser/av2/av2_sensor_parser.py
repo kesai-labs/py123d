@@ -32,6 +32,7 @@ from py123d.parser.av2.av2_download import Av2Downloader
 from py123d.parser.av2.av2_map_parser import Av2MapParser, get_av2_map_metadata
 from py123d.parser.av2.utils.av2_constants import (
     AV2_CAMERA_ID_MAPPING,
+    AV2_LIDAR_MODEL,
     AV2_SENSOR_BOX_DETECTIONS_SE3_METADATA,
     AV2_SENSOR_EGO_STATE_SE3_METADATA,
     AV2_SENSOR_SPLITS,
@@ -400,6 +401,7 @@ def _get_av2_lidar_merged_metadata(source_log_path: Path) -> LidarMergedMetadata
         lidar_to_imu_se3=av2_row_dict_to_pose_se3(
             calibration_df[calibration_df["sensor_name"] == "up_lidar"].iloc[0].to_dict()
         ),
+        lidar_model=AV2_LIDAR_MODEL,
     )
     metadata_dict[LidarID.LIDAR_DOWN] = LidarMetadata(
         lidar_name="down_lidar",
@@ -407,6 +409,7 @@ def _get_av2_lidar_merged_metadata(source_log_path: Path) -> LidarMergedMetadata
         lidar_to_imu_se3=av2_row_dict_to_pose_se3(
             calibration_df[calibration_df["sensor_name"] == "down_lidar"].iloc[0].to_dict()
         ),
+        lidar_model=AV2_LIDAR_MODEL,
     )
     return LidarMergedMetadata(metadata_dict)
 

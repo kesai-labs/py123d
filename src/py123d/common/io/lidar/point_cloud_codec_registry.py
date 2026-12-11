@@ -36,6 +36,13 @@ from py123d.common.io.lidar.laz_lidar_io import (
     load_point_cloud_from_laz_binary,
 )
 from py123d.common.io.lidar.point_cloud_codec_config import PointCloudCodecConfig
+from py123d.common.io.lidar.spindle_lidar_io import (
+    encode_point_cloud_as_spindle_binary,
+    is_spindle_binary,
+    load_point_cloud_from_spindle_binary,
+    spindle_lidar_version,
+)
+from py123d.datatypes.sensors.lidar import LidarModel
 
 PointCloud = Tuple[npt.NDArray[np.float32], Optional[Dict[str, npt.NDArray]]]
 SensorPoses = Mapping[int, Sequence[float]]
@@ -65,6 +72,7 @@ class PointCloudCodec:
     :param decode: ``decode(blob) -> (xyz, features)``.
     :param modalities: The modality types that may use the codec (``"lidar"``, ``"radar"``).
     :param version: The format version recorded in the schema metadata, or None.
+    :param uses_lidar_models: Whether ``encode`` takes the Lidar models as a fifth argument (Spindle).
     """
 
     name: str
@@ -73,6 +81,7 @@ class PointCloudCodec:
     decode: Callable[[bytes], PointCloud]
     modalities: FrozenSet[str] = frozenset({"lidar", "radar"})
     version: Optional[int] = None
+    uses_lidar_models: bool = False
 
 
 def _ipc_encoder(codec: Optional[str]) -> Callable[..., bytes]:
@@ -114,6 +123,17 @@ for _codec in (
         modalities=frozenset({"lidar", "radar"}),
         version=KEDEC_VERSION,
     ),
+    # Optional extra "spindle": spindle-lidar is imported on the first encode or decode. Version 1: the blobs of
+    # spindle-lidar 1.x (each blob also stores its own layout version).
+    PointCloudCodec(
+        "spindle",
+        is_spindle_binary,
+        encode_point_cloud_as_spindle_binary,
+        load_point_cloud_from_spindle_binary,
+        modalities=frozenset({"lidar"}),
+        version=1,
+        uses_lidar_models=True,
+    ),
 ):
     register_point_cloud_codec(_codec)
 
@@ -140,6 +160,7 @@ def encode_point_cloud(
     point_cloud_features: Optional[Mapping[str, npt.NDArray]] = None,
     config: Optional[PointCloudCodecConfig] = None,
     sensor_poses: Optional[SensorPoses] = None,
+    lidar_models: Optional[Mapping[int, LidarModel]] = None,
 ) -> bytes:
     """Encode a point cloud with the named codec.
 
@@ -149,9 +170,14 @@ def encode_point_cloud(
     :param config: Codec settings; defaults to :class:`PointCloudCodecConfig`.
     :param sensor_poses: Sensor id -> pose (x, y, z, qw, qx, qy, qz) of the sensors in the frame of the points;
         used by codecs that code positions around the sensor (kedec), ignored by the others.
+    :param lidar_models: Lidar id -> :class:`~py123d.datatypes.sensors.lidar.LidarModel` of the lidars that have
+        one; used by codecs that code the points on the scan pattern of the sensor (Spindle).
     :return: The blob.
     """
-    return get_point_cloud_codec(name).encode(point_cloud_3d, point_cloud_features, config, sensor_poses)
+    codec = get_point_cloud_codec(name)
+    if codec.uses_lidar_models:
+        return codec.encode(point_cloud_3d, point_cloud_features, config, sensor_poses, lidar_models)
+    return codec.encode(point_cloud_3d, point_cloud_features, config, sensor_poses)
 
 
 def detect_point_cloud_codec(blob: bytes) -> PointCloudCodec:
@@ -175,15 +201,18 @@ def point_cloud_codec_metadata(name: str, config: Optional[PointCloudCodecConfig
 
     :param name: The codec name.
     :param config: The codec settings used.
-    :return: A JSON-serializable mapping with the codec name, format version, writer and the kedec settings.
+    :return: A JSON-serializable mapping with the codec name, format version, writer and the kedec or Spindle
+        settings.
     """
     from py123d import __version__
 
     codec = get_point_cloud_codec(name)
     config = config if config is not None else PointCloudCodecConfig()
     description: Dict[str, Any] = {"codec": name, "version": codec.version, "encoder": f"py123d {__version__}"}
-    if name == "kedec":
+    if name == "spindle":
+        description["encoder"] += f", spindle-lidar {spindle_lidar_version()}"
+    if name in ("kedec", "spindle"):
         description["options"] = {
-            key: getattr(config, key) for key in config.__dataclass_fields__ if key.startswith("kedec_")
+            key: getattr(config, key) for key in config.__dataclass_fields__ if key.startswith(f"{name}_")
         }
     return description

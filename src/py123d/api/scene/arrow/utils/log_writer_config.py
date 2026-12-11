@@ -27,7 +27,7 @@ class LogWriterConfig:
     # Lidars
     lidar_store_option: Literal["path", "binary"] = "path"
     # A name of py123d.common.io.lidar.point_cloud_codec_registry: "laz", "draco", "ipc_zstd", "ipc_lz4", "ipc",
-    # "kedec".
+    # "kedec", "spindle" (extra "spindle").
     lidar_codec: Optional[str] = None
     lidar_codec_config: PointCloudCodecConfig = field(default_factory=PointCloudCodecConfig)
     # Threads per lidar writer that encode binary blobs in parallel (rows keep their order); 1 encodes in the

@@ -45,3 +45,4 @@ Features include:
    notes/contributing
    notes/adding_datasets
    notes/kedec
+   notes/spindle

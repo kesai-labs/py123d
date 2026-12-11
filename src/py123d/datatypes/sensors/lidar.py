@@ -98,10 +98,98 @@ LIDAR_FEATURE_DTYPES: Dict[LidarFeature, Type] = {
 }
 
 
+class LidarScanPattern(SerialIntEnum):
+    """How a Lidar sensor scans its field of view."""
+
+    UNKNOWN = 0
+    """Unknown scan pattern."""
+
+    SPINNING = 1
+    """Lasers at fixed elevations on a head that turns about the vertical axis of the sensor."""
+
+    RASTER = 2
+    """A limited field of view that is scanned line by line (e.g. solid-state sensors)."""
+
+
+class LidarModel:
+    """The sensor model of a Lidar: how it scans and, for a spinning Lidar, where its lasers point.
+
+    It describes the hardware, so it is static for a sensor and optional in :class:`LidarMetadata`.
+    """
+
+    __slots__ = ("_model_name", "_scan_pattern", "_laser_elevations")
+
+    def __init__(
+        self,
+        model_name: str,
+        scan_pattern: LidarScanPattern = LidarScanPattern.UNKNOWN,
+        laser_elevations: Optional[npt.ArrayLike] = None,
+    ):
+        """Initialize a Lidar model.
+
+        :param model_name: The name of the sensor model, e.g. ``"Velodyne HDL-32E"``.
+        :param scan_pattern: How the sensor scans its field of view.
+        :param laser_elevations: For a spinning Lidar, the elevation of every laser in radians, in the
+            sensor frame. Entry ``i`` belongs to the laser whose points have the
+            :attr:`LidarFeature.CHANNEL` value ``i``. ``None`` if unknown or not applicable.
+        """
+        self._model_name = model_name
+        self._scan_pattern = scan_pattern
+        self._laser_elevations = (
+            None if laser_elevations is None else np.asarray(laser_elevations, dtype=np.float64).reshape(-1)
+        )
+
+    @property
+    def model_name(self) -> str:
+        """The name of the sensor model."""
+        return self._model_name
+
+    @property
+    def scan_pattern(self) -> LidarScanPattern:
+        """How the sensor scans its field of view."""
+        return self._scan_pattern
+
+    @property
+    def laser_elevations(self) -> Optional[npt.NDArray[np.float64]]:
+        """The elevation of every laser in radians, indexed by :attr:`LidarFeature.CHANNEL`, if known."""
+        return self._laser_elevations
+
+    @classmethod
+    def from_dict(cls, data_dict: Dict[str, Any]) -> LidarModel:
+        """Construct the Lidar model from a dictionary.
+
+        :param data_dict: A dictionary containing the Lidar model.
+        :return: An instance of LidarModel.
+        """
+        return LidarModel(
+            model_name=data_dict["model_name"],
+            scan_pattern=LidarScanPattern(data_dict["scan_pattern"]),
+            laser_elevations=data_dict.get("laser_elevations"),
+        )
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Convert the Lidar model to a dictionary.
+
+        :return: A dictionary representation of the Lidar model.
+        """
+        return {
+            "model_name": self.model_name,
+            "scan_pattern": int(self.scan_pattern),
+            "laser_elevations": None if self._laser_elevations is None else self._laser_elevations.tolist(),
+        }
+
+
 class LidarMetadata(BaseModalityMetadata):
     """Metadata for Lidar sensor, static for a given sensor."""
 
-    __slots__ = ("_lidar_name", "_lidar_id", "_lidar_to_imu_se3", "_segmentation_label_class", "_has_arrival_time")
+    __slots__ = (
+        "_lidar_name",
+        "_lidar_id",
+        "_lidar_to_imu_se3",
+        "_segmentation_label_class",
+        "_has_arrival_time",
+        "_lidar_model",
+    )
 
     def __init__(
         self,
@@ -110,6 +198,7 @@ class LidarMetadata(BaseModalityMetadata):
         lidar_to_imu_se3: PoseSE3 = PoseSE3.identity(),
         segmentation_label_class: Optional[Type[LidarSegmentationLabel]] = None,
         has_arrival_time: bool = False,
+        lidar_model: Optional[LidarModel] = None,
     ):
         """Initialize Lidar metadata.
 
@@ -123,12 +212,14 @@ class LidarMetadata(BaseModalityMetadata):
             (see :attr:`~py123d.datatypes.BaseModality.arrival_timestamp`) in the column
             ``<modality_key>.arrival_us``. Logs written without it leave it False and have no
             such column.
+        :param lidar_model: The :class:`LidarModel` of the sensor, if known.
         """
         self._lidar_name = lidar_name
         self._lidar_id = lidar_id
         self._lidar_to_imu_se3 = lidar_to_imu_se3
         self._segmentation_label_class = segmentation_label_class
         self._has_arrival_time = has_arrival_time
+        self._lidar_model = lidar_model
 
     @property
     def lidar_name(self) -> str:
@@ -154,6 +245,11 @@ class LidarMetadata(BaseModalityMetadata):
     def has_arrival_time(self) -> bool:
         """Whether the log stores the time each measurement was received."""
         return self._has_arrival_time
+
+    @property
+    def lidar_model(self) -> Optional[LidarModel]:
+        """The :class:`LidarModel` of the sensor, if known."""
+        return self._lidar_model
 
     @property
     def modality_type(self) -> ModalityType:
@@ -182,6 +278,7 @@ class LidarMetadata(BaseModalityMetadata):
             lidar_to_imu_se3=PoseSE3.from_list(data_dict["lidar_to_imu_se3"]),
             segmentation_label_class=segmentation_label_class,
             has_arrival_time=data_dict.get("has_arrival_time", False),
+            lidar_model=LidarModel.from_dict(data_dict["lidar_model"]) if data_dict.get("lidar_model") else None,
         )
 
     def to_dict(self) -> Dict[str, Any]:
@@ -203,6 +300,9 @@ class LidarMetadata(BaseModalityMetadata):
         # Only written when set, so the metadata of a log without arrival times is unchanged.
         if self._has_arrival_time:
             data_dict["has_arrival_time"] = True
+        # Only written when set, so the metadata of a log without a Lidar model is unchanged.
+        if self._lidar_model is not None:
+            data_dict["lidar_model"] = self._lidar_model.to_dict()
         return data_dict
 
 

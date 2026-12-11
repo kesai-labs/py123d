@@ -1,7 +1,15 @@
 import numpy as np
 
 from py123d.datatypes.metadata.base_metadata import BaseMetadata
-from py123d.datatypes.sensors.lidar import LIDAR_FEATURE_DTYPES, Lidar, LidarFeature, LidarID, LidarMetadata
+from py123d.datatypes.sensors.lidar import (
+    LIDAR_FEATURE_DTYPES,
+    Lidar,
+    LidarFeature,
+    LidarID,
+    LidarMetadata,
+    LidarModel,
+    LidarScanPattern,
+)
 from py123d.datatypes.time.timestamp import Timestamp
 from py123d.geometry import PoseSE3
 
@@ -91,6 +99,31 @@ class TestLidarMetadata:
         metadata = LidarMetadata(lidar_name=self.lidar_name, lidar_id=self.lidar_id)
         assert metadata.lidar_id == self.lidar_id
         assert metadata.lidar_to_imu_se3 == PoseSE3.identity()
+
+    def test_lidar_metadata_without_lidar_model(self):
+        """Test that the metadata of a Lidar without a model is unchanged."""
+        metadata = LidarMetadata(lidar_name=self.lidar_name, lidar_id=self.lidar_id)
+        assert metadata.lidar_model is None
+        assert "lidar_model" not in metadata.to_dict()
+        assert LidarMetadata.from_dict(metadata.to_dict()).lidar_model is None
+
+    def test_lidar_metadata_roundtrip_with_lidar_model(self):
+        """Test serializing LidarMetadata with a LidarModel to a JSON-compatible dict and back."""
+        import json
+
+        elevations = np.radians([-10.0, 5.0, 0.0, -2.5])
+        model = LidarModel("Test 4", LidarScanPattern.SPINNING, laser_elevations=elevations)
+        metadata = LidarMetadata(lidar_name=self.lidar_name, lidar_id=self.lidar_id, lidar_model=model)
+        restored = LidarMetadata.from_dict(json.loads(json.dumps(metadata.to_dict()))).lidar_model
+        assert restored is not None
+        assert restored.model_name == "Test 4" and restored.scan_pattern == LidarScanPattern.SPINNING
+        np.testing.assert_allclose(restored.laser_elevations, elevations)
+
+    def test_lidar_model_without_laser_elevations(self):
+        """Test a LidarModel of a sensor without fixed laser elevations."""
+        model = LidarModel.from_dict(LidarModel("Raster", LidarScanPattern.RASTER).to_dict())
+        assert model.scan_pattern == LidarScanPattern.RASTER and model.laser_elevations is None
+        assert LidarModel("Unknown").scan_pattern == LidarScanPattern.UNKNOWN
 
     def test_lidar_metadata_to_dict_with_lidar_to_imu_se3(self):
         """Test serializing LidarMetadata to dict with lidar_to_imu_se3."""
