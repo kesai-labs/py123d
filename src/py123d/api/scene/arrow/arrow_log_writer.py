@@ -324,6 +324,7 @@ class ArrowLogWriter(BaseLogWriter):
                 encode_threads=self._log_writer_config.encode_threads,
                 lidar_codec_spinning=self._log_writer_config.lidar_codec_spinning,
                 lidar_codecs=self._log_writer_config.lidar_codecs,
+                lidar_codec_nonspinning=self._log_writer_config.lidar_codec_nonspinning,
             )
 
         elif isinstance(modality_metadata, (RadarMergedMetadata, RadarMetadata)):

@@ -19,24 +19,31 @@ package on the first sweep that is encoded or decoded. Reading a log written wit
 Which lidars use Spindle
 ------------------------
 
-Spindle is only for lidars that spin. 123D picks the codec of every lidar from the log writer configuration:
+Spindle is made for lidars that spin. 123D picks the codec of every lidar from the log writer configuration. The
+configuration ``codec=spindle`` sets:
 
 .. code-block:: yaml
 
   log_writer_config:
     lidar_store_option: "binary"
-    lidar_codec: "kedec"             # every lidar, unless one of the next two settings picks another codec
-    lidar_codec_spinning: "spindle"  # the lidars whose lidar model says SPINNING
-    lidar_codecs: {}                 # codec by lidar, e.g. {LIDAR_TOP: spindle}; it comes first
+    lidar_codec: "kedec"                 # every lidar, unless one of the next settings picks another codec
+    lidar_codec_spinning: "spindle"      # the lidars whose lidar model says SPINNING
+    lidar_codec_nonspinning: "smallest"  # the other lidars: the smaller blob of kedec and Spindle, sweep by sweep
+    lidar_codecs: {}                     # codec by lidar, e.g. {LIDAR_TOP: spindle}; it comes first
 
 The codec of a lidar is, in this order:
 
 1. the codec in ``lidar_codecs`` under the name of its ``LidarID`` (e.g. ``LIDAR_TOP``) or its lidar name,
 2. ``lidar_codec_spinning`` if its ``LidarMetadata.lidar_model`` has the scan pattern ``SPINNING``,
-3. ``lidar_codec``.
+3. ``lidar_codec_nonspinning`` for a lidar without a lidar model or one that does not spin (``RASTER``, e.g. a
+   solid-state lidar),
+4. ``lidar_codec``.
 
-A lidar without a lidar model, or one that does not spin (``RASTER``, e.g. a solid-state lidar), gets
-``lidar_codec``. The parser of a dataset states the lidar model once:
+``smallest`` codes every sweep of such a lidar with ``lidar_codec`` and with ``lidar_codec_spinning`` and keeps the
+smaller blob. Spindle stores a lidar whose lidar model does not spin on its grid of the bound at once (or with a
+configuration shipped for it), without fitting a configuration, which would take seconds per sweep and lose to the
+grid. A lidar without a lidar model may spin: Spindle tries its configurations on it. The parser of a dataset states the
+lidar model once:
 
 .. code-block:: python
 
@@ -47,13 +54,13 @@ A lidar without a lidar model, or one that does not spin (``RASTER``, e.g. a sol
       lidar_model=LidarModel(model_name="Velodyne HDL-32E", scan_pattern=LidarScanPattern.SPINNING),
   )
 
-The lidar model is metadata. Spindle does not need it to code a lidar, but it refuses a lidar whose lidar model says
-that it does not spin, with an error that names the lidar. The routing above never sends it one.
+Of the lidar model, Spindle only uses the scan pattern, to skip the fit on a lidar that does not spin.
 
-A lidar file of one lidar stores the blobs of the codec of that lidar. A merged lidar file (several lidars in one
-sweep, told apart by the feature ``ids``) whose lidars use different codecs stores a per-lidar blob per sweep: the
-points of every codec are coded with that codec, and the blob records which rows went where. The reader puts every
-row back at its place. The rows of a codec that keeps the order (Spindle, LAZ, Draco, IPC) come back in the order of
+A lidar file of one lidar stores the blobs of the codec of that lidar (with ``smallest``, of the codec that won the
+sweep). A merged lidar file (several lidars in one sweep, told apart by the feature ``ids``) whose lidars use different
+codecs stores a per-lidar blob per sweep: the points of every codec are coded with that codec (every lidar of
+``smallest`` on its own), and the blob records which rows went where. The reader puts every row back at its place.
+The rows of a codec that keeps the order (Spindle, LAZ, Draco, IPC) come back in the order of
 the input, the rows of kedec in the order that kedec gives. All features are kept. Logs written before, with one codec
 for all lidars, read as before.
 
@@ -158,12 +165,20 @@ dataset configuration (LAZ where a dataset keeps its lidar in the original files
      - 16.9
      - **13.4**
 
-The Spindle column codes every lidar of a dataset with Spindle. With ``lidar_codec_spinning``, the lidars that do not
-spin (four of KITScenes, PandaSet's PandarGT) use kedec instead. Converted with ``codec=spindle`` (Dec. 13, 40 sweeps of
-one PandaSet log, 15 sweeps of five KITScenes logs): PandaSet 18.1 (Pandar64 14.2 with Spindle, PandarGT 24.4 with
-kedec; kedec alone 20.3), KITScenes 25.0 (top lidar 9.4 and corner lidars 3.6 to 3.9 with Spindle, the four other
-lidars 42.6 to 44.5 with kedec; kedec alone 28.8). NCore (kedec 17.0, Spindle 23.2) and TruckDrive's
-Aeva lidars (not spinning) are better off with kedec, since 123D does not keep their laser index.
+The Spindle column codes every lidar of a dataset with Spindle. Converted with ``codec=spindle`` (Dec. 13, 40 sweeps
+of one PandaSet log, 15 sweeps of five KITScenes logs, 76 sweeps of one TruckDrive log), the lidars that do not spin
+keep the smaller of kedec and Spindle's grid:
+
+- PandaSet 18.1 (kedec alone 20.3): Pandar64 14.2 with Spindle, PandarGT 24.4 with kedec (kedec won every sweep).
+- KITScenes 15.3 (kedec alone 28.8): top lidar 9.4 and corner lidars 3.6 to 3.9 with Spindle, the four raster lidars
+  21.8 to 26.3 on Spindle's grid (kedec 42.6 to 44.5; the grid won every sweep).
+- TruckDrive 12.6 (kedec alone 15.5): two Ouster lidars 4.9 and 11.1 with Spindle, the Aeva lidars 16.0 with kedec
+  (Spindle's grid 23 to 24; kedec won every sweep).
+
+Keeping the smaller blob costs encoding time: a sweep of a lidar that does not spin is coded twice. On the grid this
+takes 0.3 to 0.7 s per sweep, against 0.1 to 0.3 s for kedec. Over these logs, ``codec=spindle`` encoded the lidars in
+3.5 to 4.4 times the time of kedec. NCore spins, but Spindle loses there (23.2, kedec 17.0) since 123D does not keep
+its laser index.
 
 
 Converting and transcoding

@@ -11,26 +11,32 @@ and lidar (``spindle_dataset``, the dataset of the log), else with one fitted on
 carried in the blob), else on a plain grid of the bound where Spindle does not pay off. The decoded points are within
 the bound, in the order of the input, every feature is kept, and the intensity keeps its ranks.
 
-Spindle is for spinning lidars. The lidar writer sends it only the lidars that should use it (see
-:mod:`py123d.common.io.lidar.per_lidar_codec`); a lidar whose :class:`~py123d.datatypes.sensors.lidar.LidarModel` says
-it does not spin is refused with an error that names it. The lidar model is metadata only: the adapter does not need it.
+Spindle is made for spinning lidars, but it codes every lidar: one that does not spin ends up on its grid of the
+bound (or with a shipped configuration of that lidar). The lidar writer gives Spindle the spinning lidars, and the
+other lidars only to compare it with kedec and keep the smaller blob (``lidar_codec_nonspinning: smallest``, see
+:mod:`py123d.common.io.lidar.per_lidar_codec`). Of the :class:`~py123d.datatypes.sensors.lidar.LidarModel`, only the
+scan pattern is used: a lidar whose model says that it does not spin is stored on the grid at once
+(``spindle_grid_lidars`` of the adapter), without the fit of a configuration, which takes seconds per sweep and loses
+to the grid on such a lidar.
 """
 
 from __future__ import annotations
 
+import dataclasses
+from types import SimpleNamespace
 from typing import Dict, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 import numpy.typing as npt
 
+from py123d.common.io.lidar.per_lidar_codec import is_spinning
 from py123d.common.io.lidar.point_cloud_codec_config import PointCloudCodecConfig
-from py123d.datatypes.sensors.lidar import LidarFeature, LidarID, LidarModel, LidarScanPattern
+from py123d.datatypes.sensors.lidar import LidarModel
 
 # The magic bytes of the blobs of the adapter of spindle-lidar (b"SPDL": blobs written before spindle-lidar 1.0.0).
 SPINDLE_MAGICS = (b"SP3D", b"SPDL")
 # Blobs of an unreleased first version of this module, which built the configuration from the LidarModel.
 UNSUPPORTED_MAGIC = b"SPLM"
-IDS_FEATURE = LidarFeature.IDS.serialize()
 
 
 def _spindle():
@@ -42,7 +48,9 @@ def _spindle():
             'The Spindle lidar codec needs the package spindle-lidar (Python 3.10 or newer): pip install "py123d[spindle]"'
         ) from error
     if not hasattr(py123d_codec, "encode_point_cloud"):
-        raise ImportError('The Spindle lidar codec needs spindle-lidar 1.1.1 or newer: pip install -U "py123d[spindle]"')
+        raise ImportError(
+            'The Spindle lidar codec needs spindle-lidar 1.1.1 or newer: pip install -U "py123d[spindle]"'
+        )
     return py123d_codec
 
 
@@ -53,33 +61,6 @@ def is_spindle_binary(blob: bytes) -> bool:
     :return: True for a blob of Spindle.
     """
     return bytes(blob[:4]) in SPINDLE_MAGICS + (UNSUPPORTED_MAGIC,)
-
-
-def check_spinning(
-    point_cloud_features: Optional[Mapping[str, npt.NDArray]],
-    lidar_models: Optional[Mapping[int, LidarModel]],
-) -> None:
-    """Refuse a sweep with points of a lidar that does not spin, by its lidar model.
-
-    A lidar without a lidar model, or with the scan pattern UNKNOWN, is coded: Spindle stores it on a grid of the bound
-    where it does not pay off.
-
-    :param point_cloud_features: The per-point features; ``ids`` gives the lidar of every point.
-    :param lidar_models: Lidar id -> lidar model of the lidars of the sweep.
-    :raises ValueError: For a lidar whose lidar model has another scan pattern than SPINNING or UNKNOWN.
-    """
-    if not lidar_models:
-        return
-    ids = (point_cloud_features or {}).get(IDS_FEATURE)
-    lidars = set(lidar_models) if ids is None else {int(value) for value in np.unique(np.asarray(ids))}
-    for lidar_id in sorted(lidars):
-        model = lidar_models.get(lidar_id)
-        if model is not None and model.scan_pattern not in (LidarScanPattern.SPINNING, LidarScanPattern.UNKNOWN):
-            name = LidarID(lidar_id).name if lidar_id in LidarID._value2member_map_ else str(lidar_id)
-            raise ValueError(
-                f"Spindle codes spinning lidars only, but lidar {name} ({model.model_name}) has the scan pattern "
-                f"{model.scan_pattern.name}. Give it another codec (lidar_codec, with lidar_codec_spinning: spindle)."
-            )
 
 
 def encode_point_cloud_as_spindle_binary(
@@ -95,15 +76,17 @@ def encode_point_cloud_as_spindle_binary(
     :param point_cloud_features: The per-point features.
     :param config: Codec settings: ``spindle_bound_m`` and ``spindle_dataset`` (set by the lidar writer).
     :param sensor_poses: Lidar id -> pose (x, y, z, qw, qx, qy, qz) of the lidars in the ego frame.
-    :param lidar_models: Lidar id -> lidar model; only used to refuse a lidar that does not spin.
+    :param lidar_models: Lidar id -> lidar model; a lidar whose model says that it does not spin is stored on the grid.
     :return: The blob.
     """
-    check_spinning(point_cloud_features, lidar_models)
     config = config if config is not None else PointCloudCodecConfig()
     if not config.spindle_dataset:
         raise ValueError("Spindle needs the dataset of the log (spindle_dataset, which the lidar writer sets).")
+    models = lidar_models or {}
+    grid = tuple(sorted(int(key) for key, model in models.items() if model is not None and not is_spinning(model)))
+    settings = SimpleNamespace(**dataclasses.asdict(config), spindle_grid_lidars=grid) if grid else config
     return _spindle().encode_point_cloud(
-        np.asarray(point_cloud_3d), dict(point_cloud_features or {}), config, dict(sensor_poses or {})
+        np.asarray(point_cloud_3d), dict(point_cloud_features or {}), settings, dict(sensor_poses or {})
     )
 
 

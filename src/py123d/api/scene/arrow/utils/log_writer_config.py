@@ -5,6 +5,7 @@ from typing import Dict, Literal, Optional
 
 from py123d.common.io.camera.video_codec_config import VideoCodecConfig
 from py123d.common.io.lidar.point_cloud_codec_config import PointCloudCodecConfig
+from py123d.common.io.lidar.per_lidar_codec import SMALLEST
 from py123d.common.io.lidar.point_cloud_codec_registry import point_cloud_codec_names
 
 # Camera store options of the dataset configurations ("label_png" is chosen internally for label cameras).
@@ -33,6 +34,10 @@ class LogWriterConfig:
     # The codec of the lidars whose lidar model (LidarMetadata.lidar_model) says SPINNING, e.g. "spindle". None: the
     # codec above. A lidar without a lidar model, or one that does not spin, uses the codec above.
     lidar_codec_spinning: Optional[str] = None
+    # The codec of the other lidars (no lidar model, or one that does not spin): a codec, or "smallest", which codes
+    # every sweep of such a lidar with lidar_codec and with lidar_codec_spinning and keeps the smaller blob. None: the
+    # codec lidar_codec.
+    lidar_codec_nonspinning: Optional[str] = None
     # Codec by lidar, by the name of its LidarID (e.g. {"LIDAR_TOP": "spindle"}) or its lidar name. It comes first, and
     # it routes the lidars of logs without lidar models (e.g. when transcoding).
     lidar_codecs: Dict[str, str] = field(default_factory=dict)
@@ -77,8 +82,13 @@ class LogWriterConfig:
         self.lidar_codecs = {str(key): str(value) for key, value in (self.lidar_codecs or {}).items()}
         if self.lidar_store_option == "binary":
             assert self.lidar_codec in point_cloud_codec_names("lidar"), f"Invalid Lidar codec, got {self.lidar_codec}."
-            for codec in [self.lidar_codec_spinning] + list(self.lidar_codecs.values()):
-                assert codec is None or codec in point_cloud_codec_names("lidar"), f"Invalid Lidar codec, got {codec}."
+            routed = [self.lidar_codec_spinning, self.lidar_codec_nonspinning] + list(self.lidar_codecs.values())
+            for codec in routed:
+                valid = point_cloud_codec_names("lidar") | {None, SMALLEST}
+                assert codec in valid, f"Invalid Lidar codec, got {codec}."
+            if SMALLEST in routed:
+                assert self.lidar_codec_spinning, f'The lidar codec "{SMALLEST}" needs lidar_codec_spinning.'
+
 
         assert self.radar_store_option in {
             "path",

@@ -77,8 +77,7 @@ class PointCloudCodec:
     :param decode: ``decode(blob) -> (xyz, features)``.
     :param modalities: The modality types that may use the codec (``"lidar"``, ``"radar"``).
     :param version: The format version recorded in the schema metadata, or None.
-    :param uses_lidar_models: Whether ``encode`` takes the Lidar models as a fifth argument (Spindle, to refuse a lidar
-        that does not spin).
+    :param uses_lidar_models: Whether ``encode`` takes the Lidar models as a fifth argument.
     """
 
     name: str
@@ -138,7 +137,7 @@ for _codec in (
     ),
     # Optional extra "spindle": spindle-lidar is imported on the first encode or decode. Version 1: the blobs of
     # spindle-lidar 1.x (each blob also stores its own layout version). The lidar writer gives Spindle the spinning
-    # lidars (LogWriterConfig.lidar_codec_spinning); it refuses a lidar whose lidar model does not spin.
+    # lidars (LogWriterConfig.lidar_codec_spinning), and the others to keep the smaller of kedec and Spindle.
     PointCloudCodec(
         "spindle",
         is_spindle_binary,
@@ -195,7 +194,7 @@ def encode_point_cloud(
     :param sensor_poses: Sensor id -> pose (x, y, z, qw, qx, qy, qz) of the sensors in the frame of the points;
         used by codecs that code positions around the sensor (kedec), ignored by the others.
     :param lidar_models: Lidar id -> :class:`~py123d.datatypes.sensors.lidar.LidarModel` of the lidars that have
-        one; Spindle refuses a lidar whose model does not spin, the other codecs ignore them.
+        one; for codecs that take them (``uses_lidar_models``), ignored by the others.
     :return: The blob.
     """
     codec = get_point_cloud_codec(name)

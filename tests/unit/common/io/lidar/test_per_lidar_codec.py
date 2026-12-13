@@ -6,11 +6,13 @@ from __future__ import annotations
 import warnings
 from pathlib import Path
 
+import msgpack
 import numpy as np
 import pyarrow as pa
 import pytest
 
 from py123d.common.io.lidar.per_lidar_codec import (
+    SMALLEST,
     encode_point_cloud_per_lidar,
     is_per_lidar_binary,
     lidar_codec_of,
@@ -100,6 +102,9 @@ def test_lidar_codec_of():
     assert lidar_codec_of(spinning, "kedec") == "kedec"  # No codec for spinning lidars.
     assert lidar_codec_of(unknown, "kedec", "spindle", {"LIDAR_BACK": "spindle"}) == "spindle"  # By LidarID.
     assert lidar_codec_of(spinning, "kedec", "spindle", {"lidar_top": "laz"}) == "laz"  # By lidar name, first.
+    assert lidar_codec_of(raster, "kedec", "spindle", None, "smallest") == "smallest"
+    assert lidar_codec_of(unknown, "kedec", "spindle", None, "smallest") == "smallest"  # No lidar model either.
+    assert lidar_codec_of(spinning, "kedec", "spindle", None, "smallest") == "spindle"
 
 
 def test_registry_reads_but_never_picks_the_per_lidar_blob():
@@ -155,6 +160,55 @@ def test_one_codec_gives_the_plain_blob():
     empty = {key: values[:0] for key, values in features.items()}
     decoded, _ = decode_point_cloud(encode_point_cloud_per_lidar(xyz[:0], empty, codecs, "ipc_zstd"))
     assert decoded.shape == (0, 3)
+
+
+def test_smallest_keeps_the_smaller_blob_per_lidar():
+    """Every lidar of "smallest" is coded with every candidate and keeps its smallest blob, lidar by lidar."""
+    xyz, features = mixed_sweep()
+    top = features[IDS] == TOP
+    codecs = {TOP: SMALLEST, FRONT: SMALLEST}
+    blob = encode_point_cloud_per_lidar(xyz, features, codecs, "ipc", sensor_poses=POSES, candidates=("ipc", "kedec"))
+    head = msgpack.unpackb(blob[5:], raw=False)
+    assert [part["ids"] for part in head["parts"]] == [[TOP], [FRONT]]  # One part per lidar.
+    for part, rows in zip(head["parts"], (top, ~top)):
+        values = {key: value[rows] for key, value in features.items()}
+        sizes = {
+            name: len(encode_point_cloud(name, xyz[rows], values, sensor_poses=POSES)) for name in ("ipc", "kedec")
+        }
+        assert part["codec"] == min(sizes, key=sizes.get) and len(part["blob"]) == min(sizes.values())
+    decoded, decoded_features = decode_point_cloud(blob)
+    np.testing.assert_array_equal(decoded_features[IDS], features[IDS])
+    # One lidar alone gives the plain blob of its smallest codec.
+    only_top = {key: value[top] for key, value in features.items()}
+    blob = encode_point_cloud_per_lidar(xyz[top], only_top, codecs, "ipc", candidates=("ipc", "kedec"))
+    assert detect_point_cloud_codec(blob).name in ("ipc", "kedec")
+    with pytest.raises(ValueError, match="candidate"):
+        encode_point_cloud_per_lidar(xyz, features, codecs, "ipc")
+
+
+def test_writer_with_smallest_for_the_raster_lidar(tmp_path: Path):
+    """lidar_codec_nonspinning="smallest": the raster lidar takes the smaller of the two codecs, sweep by sweep."""
+    metadata = LidarMergedMetadata(
+        lidar_metadata_dict={
+            LidarID.LIDAR_TOP: metadata_of(LidarID.LIDAR_TOP, SPINNING),
+            LidarID.LIDAR_FRONT: metadata_of(LidarID.LIDAR_FRONT, RASTER),
+        }
+    )
+    xyz, features = mixed_sweep()
+    merged, _, blob, description = write_and_read(
+        tmp_path,
+        metadata,
+        xyz,
+        features,
+        lidar_codec="kedec",
+        lidar_codec_spinning="ipc_zstd",
+        lidar_codec_nonspinning="smallest",
+    )
+    head = msgpack.unpackb(blob[5:], raw=False)
+    assert {part["codec"] for part in head["parts"] if part["ids"] == [FRONT]} <= {"kedec", "ipc_zstd"}
+    assert description["lidar_codecs"] == {"LIDAR_TOP": "ipc_zstd", "LIDAR_FRONT": "smallest"}
+    assert set(description["codecs"]) == {"kedec", "ipc_zstd"}
+    assert len(merged.point_cloud_3d) == len(xyz)
 
 
 def write_and_read(tmp_path: Path, metadata, lidar_xyz, lidar_features, dataset: str = "test-route", **kwargs):
@@ -258,11 +312,12 @@ def test_log_writer_config_checks_the_codecs():
         LogWriterConfig(lidar_store_option="binary", lidar_codec="kedec", lidar_codec_spinning="per_lidar")
     with pytest.raises(AssertionError, match="Invalid Lidar codec"):
         LogWriterConfig(lidar_store_option="binary", lidar_codec="kedec", lidar_codecs={"LIDAR_TOP": "unknown"})
+    with pytest.raises(AssertionError, match="needs lidar_codec_spinning"):
+        LogWriterConfig(lidar_store_option="binary", lidar_codec="kedec", lidar_codec_nonspinning="smallest")
 
 
 def test_spindle_for_the_spinning_lidar_kedec_for_the_rest(tmp_path: Path):
-    """The routing of codec=spindle: Spindle codes the spinning lidar, kedec the raster lidar; Spindle never sees the
-    raster lidar (it would refuse it)."""
+    """Spindle for the spinning lidar, kedec for the raster lidar (lidar_codec_nonspinning not set)."""
     pytest.importorskip("spindle_lidar")
     from .test_spindle_lidar_io import spinning_sweep
 

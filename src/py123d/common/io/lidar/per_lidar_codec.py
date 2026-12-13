@@ -2,15 +2,17 @@
 codecs.
 
 The log writer configuration names a default lidar codec (``lidar_codec``), optionally a codec for spinning lidars
-(``lidar_codec_spinning``) and optionally a codec for single lidars by name (``lidar_codecs``). :func:`lidar_codec_of`
-picks the codec of one lidar from these and from :attr:`LidarMetadata.lidar_model`.
+(``lidar_codec_spinning``), optionally a codec for the other lidars (``lidar_codec_nonspinning``) and optionally a
+codec for single lidars by name (``lidar_codecs``). :func:`lidar_codec_of` picks the codec of one lidar from these and
+from :attr:`LidarMetadata.lidar_model`. The codec :data:`SMALLEST` codes the lidar with every candidate codec
+(``lidar_codec`` and ``lidar_codec_spinning``) and keeps the smallest blob, sweep by sweep.
 
-A lidar file of one lidar simply uses the codec of that lidar. A merged lidar file (several lidars in one sweep, told
-apart by the feature ``ids``) whose lidars use different codecs stores every sweep as one per-lidar blob
-(:func:`encode_point_cloud_per_lidar`): the points of every codec are coded on their own with that codec, and the blob
-records which rows went where. Decoding gives every row back at its place: a part whose codec keeps the order of its
-points (Spindle, LAZ, Draco, IPC) comes back in the order of the input, a part of kedec in the order kedec gives. All
-features are kept.
+A lidar file whose points all go to one codec stores the plain blob of that codec. A merged lidar file (several lidars
+in one sweep, told apart by the feature ``ids``) whose lidars use different codecs stores every sweep as one per-lidar
+blob (:func:`encode_point_cloud_per_lidar`): the points of every codec are coded on their own with that codec (every
+lidar of :data:`SMALLEST` on its own), and the blob records which rows went where. Decoding gives every row back at its
+place: a part whose codec keeps the order of its points (Spindle, LAZ, Draco, IPC) comes back in the order of the
+input, a part of kedec in the order kedec gives. All features are kept.
 
 Layout: the magic ``PL3D``, a version byte, then a msgpack map with ``rows`` (the number of points), ``parts`` (per
 part the codec name, the lidar ids and the blob of that codec), ``runs`` (the part of every row, run-length coded as
@@ -31,6 +33,8 @@ from py123d.datatypes.sensors.lidar import LidarFeature, LidarMetadata, LidarMod
 PER_LIDAR_MAGIC = b"PL3D"
 PER_LIDAR_VERSION = 1
 IDS_FEATURE = LidarFeature.IDS.serialize()
+# The codec of a lidar that is coded with every candidate codec, keeping the smallest blob of every sweep.
+SMALLEST = "smallest"
 
 PointCloud = Tuple[npt.NDArray[np.float32], Optional[Dict[str, npt.NDArray]]]
 
@@ -49,24 +53,29 @@ def lidar_codec_of(
     lidar_codec: str,
     lidar_codec_spinning: Optional[str] = None,
     lidar_codecs: Optional[Mapping[str, str]] = None,
+    lidar_codec_nonspinning: Optional[str] = None,
 ) -> str:
     """The codec of one lidar.
 
     In this order: the codec named for the lidar in ``lidar_codecs`` (by the name of its :class:`LidarID`, e.g.
     ``"LIDAR_TOP"``, or by its lidar name), else ``lidar_codec_spinning`` if its lidar model says SPINNING, else
-    ``lidar_codec``. A lidar without a lidar model, or with another scan pattern, gets ``lidar_codec``.
+    ``lidar_codec_nonspinning`` (a lidar without a lidar model, or with another scan pattern), else ``lidar_codec``.
 
     :param lidar_metadata: The metadata of the lidar.
     :param lidar_codec: The default codec.
     :param lidar_codec_spinning: The codec of spinning lidars, or None for the default codec.
     :param lidar_codecs: Codec by lidar, or None.
-    :return: The codec name.
+    :param lidar_codec_nonspinning: The codec of the other lidars (a codec or :data:`SMALLEST`), or None for the
+        default codec.
+    :return: The codec name, or :data:`SMALLEST`.
     """
     for key in (lidar_metadata.lidar_id.name, lidar_metadata.lidar_name):
         if lidar_codecs and key in lidar_codecs:
             return lidar_codecs[key]
     if lidar_codec_spinning and is_spinning(lidar_metadata.lidar_model):
         return lidar_codec_spinning
+    if lidar_codec_nonspinning:
+        return lidar_codec_nonspinning
     return lidar_codec
 
 
@@ -78,20 +87,24 @@ def encode_point_cloud_per_lidar(
     config: Optional[PointCloudCodecConfig] = None,
     sensor_poses: Optional[Mapping[int, Sequence[float]]] = None,
     lidar_models: Optional[Mapping[int, LidarModel]] = None,
+    candidates: Sequence[str] = (),
 ) -> bytes:
     """Code a sweep of several lidars, every lidar with its own codec.
 
     If all points go to one codec (the sweep has one lidar, or no feature ``ids``, or the other lidars have no points),
-    the blob is the plain blob of that codec. Otherwise it is a per-lidar blob (see the module docstring).
+    the blob is the plain blob of that codec. Otherwise it is a per-lidar blob (see the module docstring). A lidar of
+    :data:`SMALLEST` is coded with every codec of ``candidates``, and the smallest blob is kept.
 
     :param point_cloud_3d: (N, 3) positions in the ego frame.
     :param point_cloud_features: The per-point features; ``ids`` tells the lidars apart.
-    :param codec_of_lidar: Lidar id -> codec name.
-    :param default_codec: The codec of points whose lidar is not in ``codec_of_lidar`` (and of a sweep without ``ids``).
+    :param codec_of_lidar: Lidar id -> codec name or :data:`SMALLEST`.
+    :param default_codec: The codec of points whose lidar is not in ``codec_of_lidar`` (and of a sweep without ``ids``
+        whose lidars use different codecs).
     :param config: Codec settings.
     :param sensor_poses: Lidar id -> pose (x, y, z, qw, qx, qy, qz) in the ego frame; every codec gets the poses of its
         own lidars only.
     :param lidar_models: Lidar id -> :class:`LidarModel`; every codec gets the models of its own lidars only.
+    :param candidates: The codecs that :data:`SMALLEST` chooses from.
     :return: The blob.
     """
     from py123d.common.io.lidar.point_cloud_codec_registry import encode_point_cloud
@@ -101,42 +114,57 @@ def encode_point_cloud_per_lidar(
     sensor_poses = sensor_poses or {}
     lidar_models = lidar_models or {}
     num_points = len(point_cloud_3d)
+    if SMALLEST in codec_of_lidar.values() and not candidates:
+        raise ValueError(f"The lidar codec {SMALLEST!r} needs candidate codecs.")
 
-    def code(codec: str, lidars: Optional[Sequence[int]], xyz: npt.NDArray, values: Optional[Mapping]) -> bytes:
+    def code(
+        codec: str, lidars: Optional[Sequence[int]], xyz: npt.NDArray, values: Optional[Mapping]
+    ) -> Tuple[str, bytes]:
         # One codec for the whole sweep gets every pose and model, as without a codec per lidar.
         poses = sensor_poses if lidars is None else {key: sensor_poses[key] for key in lidars if key in sensor_poses}
         models = lidar_models if lidars is None else {key: lidar_models[key] for key in lidars if key in lidar_models}
-        return encode_point_cloud(codec, xyz, values, config=config, sensor_poses=poses, lidar_models=models)
+        if codec != SMALLEST:
+            return codec, encode_point_cloud(codec, xyz, values, config=config, sensor_poses=poses, lidar_models=models)
+        blobs = [
+            (len(blob), index, name, blob)
+            for index, name in enumerate(candidates)
+            for blob in [encode_point_cloud(name, xyz, values, config=config, sensor_poses=poses, lidar_models=models)]
+        ]
+        _, _, name, blob = min(blobs)
+        return name, blob
 
     if ids is None or np.asarray(ids).ndim != 1:
         # The lidars of the points are not known: one codec for all of them.
         used = set(codec_of_lidar.values())
         codec = used.pop() if len(used) == 1 else default_codec
-        return code(codec, None, point_cloud_3d, point_cloud_features)
+        return code(codec, None, point_cloud_3d, point_cloud_features)[1]
 
     ids = np.asarray(ids)
     present = [int(value) for value in np.unique(ids)]
-    codecs: List[str] = []  # The codecs in the order of their first lidar (by id).
+    # The parts: one per codec (in the order of their first lidar, by id), one per lidar of SMALLEST.
+    units: List[Tuple[str, List[int]]] = []
     for lidar_id in present:
         codec = codec_of_lidar.get(lidar_id, default_codec)
-        if codec not in codecs:
-            codecs.append(codec)
-    if len(codecs) <= 1:
-        return code(codecs[0] if codecs else default_codec, None, point_cloud_3d, point_cloud_features)
+        unit = next((unit for unit in units if unit[0] == codec and codec != SMALLEST), None)
+        if unit is None:
+            units.append((codec, [lidar_id]))
+        else:
+            unit[1].append(lidar_id)
+    if len(units) <= 1:
+        codec, lidars = units[0] if units else (default_codec, [])
+        return code(codec, None if codec != SMALLEST else lidars, point_cloud_3d, point_cloud_features)[1]
 
-    codec_index = {codec: index for index, codec in enumerate(codecs)}
-    part_of_lidar = {lidar_id: codec_index[codec_of_lidar.get(lidar_id, default_codec)] for lidar_id in present}
+    part_of_lidar = {lidar_id: index for index, (_, lidars) in enumerate(units) for lidar_id in lidars}
     lookup_ids = np.array(present, dtype=np.int64)
     lookup_parts = np.array([part_of_lidar[lidar_id] for lidar_id in present], dtype=np.int32)
     part_of_row = lookup_parts[np.searchsorted(lookup_ids, ids.astype(np.int64))]
 
     parts: List[Dict[str, Any]] = []
-    for index, codec in enumerate(codecs):
+    for index, (codec, lidars) in enumerate(units):
         rows = np.flatnonzero(part_of_row == index)
-        lidars = [lidar_id for lidar_id in present if part_of_lidar[lidar_id] == index]
         values = {name: value[rows] for name, value in features.items()}
-        blob = code(codec, lidars, np.asarray(point_cloud_3d)[rows], values)
-        parts.append({"codec": codec, "ids": lidars, "rows": int(len(rows)), "blob": blob})
+        name, blob = code(codec, lidars, np.asarray(point_cloud_3d)[rows], values)
+        parts.append({"codec": name, "ids": lidars, "rows": int(len(rows)), "blob": blob})
 
     starts = np.flatnonzero(np.diff(part_of_row, prepend=-1)) if num_points else np.zeros(0, dtype=np.int64)
     lengths = np.diff(np.append(starts, num_points))

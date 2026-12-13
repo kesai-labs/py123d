@@ -67,13 +67,24 @@ def test_registry_entry_needs_no_package():
     assert detect_point_cloud_codec(b"SPDL\x01" + bytes(20)).name == "spindle"
 
 
-def test_refuses_a_lidar_that_does_not_spin():
-    xyz, features = spinning_sweep(firings=10)
-    features[IDS][::2] = FRONT
-    with pytest.raises(ValueError, match="LIDAR_FRONT \\(Test raster\\).*RASTER"):
-        encode_point_cloud("spindle", xyz, features, CONFIG, {TOP: POSE, FRONT: POSE}, {TOP: SPINNING, FRONT: RASTER})
-    with pytest.raises(ValueError, match="LIDAR_TOP"):
-        encode_point_cloud("spindle", xyz, {}, CONFIG, {TOP: POSE}, {TOP: RASTER})  # One lidar, no ids.
+def test_codes_a_lidar_that_does_not_spin():
+    """123D sends a lidar that does not spin on purpose (to keep the smaller of kedec and Spindle): Spindle codes it,
+    on its grid without a fit (its lidar model does not spin), every point within the bound and in its order."""
+    adapter = pytest.importorskip("spindle_lidar.py123d_codec")
+    adapter._FITS.clear()
+    rng = np.random.default_rng(9)
+    xyz = np.column_stack([rng.uniform(8, 30, 5000), rng.uniform(-6, 6, 5000), rng.uniform(-1, 3, 5000)])
+    xyz = xyz.astype(np.float32)
+    features = {INTENSITY: rng.integers(0, 256, 5000).astype(np.uint8), IDS: np.full(5000, FRONT, dtype=np.uint8)}
+    config = PointCloudCodecConfig(spindle_dataset="test-spindle-raster")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        blob = encode_point_cloud("spindle", xyz, features, config, {FRONT: POSE}, {FRONT: RASTER})
+    decoded, decoded_features = decode_point_cloud(blob)
+    assert np.linalg.norm(decoded.astype(np.float64) - xyz, axis=1).max() <= BOUND
+    np.testing.assert_array_equal(decoded_features[IDS], features[IDS])
+    if "spindle_grid_lidars" in adapter.SpindleCodecConfig.__dataclass_fields__:
+        assert not any(key[0] == "test-spindle-raster" for key in adapter._FITS)
 
 
 def test_old_blob_of_the_lidar_model_path_says_convert_again():
