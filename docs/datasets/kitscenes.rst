@@ -73,7 +73,7 @@ Available Modalities
      - Nine rectified pinhole cameras at 10 Hz: a six-camera surround ring, a tilted stereo pair and a high-resolution front camera. See :class:`~py123d.datatypes.Camera`.
    * - Lidars
      - ✓
-     - Seven lidars at 10 Hz: a 128-channel roof lidar, four long-range lidars and two tilted corner lidars. See :class:`~py123d.datatypes.Lidar`.
+     - Seven lidars at 10 Hz: a 128-channel roof lidar (Velodyne VLS-128 in 2025, Hesai OT128 in 2026), four Seyond long-range lidars and two tilted Hesai PandarXT-32 corner lidars. See :class:`~py123d.datatypes.Lidar`. The ring is kept as channel. For the roof and corner lidars, the column (firing) of every point is kept, and for the Hesai lidars also the return (first or second). Reflectivity above 1 (retroreflectors) is clipped to 255 in the uint8 intensity.
    * - Radars
      - ✓
      - Three Continental ARS548 4D imaging radars at 10 Hz, with RCS and Doppler velocity. See :class:`~py123d.datatypes.Radar`.
