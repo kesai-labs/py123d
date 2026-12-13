@@ -56,11 +56,13 @@ def load_griffin_point_cloud_data_from_path(
     )
     num_points = len(point_cloud_3d)
 
+    # The intensity of the files is a float in [0, 1] (4 decimals). It is stored as the uint8 of
+    # :attr:`LidarFeature.INTENSITY`, scaled by 255 (a float there read back as uint8 would be all zeros).
     intensity_field = next((name for name in _INTENSITY_FIELDS if name in property_names), None)
     intensity = (
-        np.asarray(vertex[intensity_field], dtype=np.float32)
+        np.round(np.clip(np.asarray(vertex[intensity_field], dtype=np.float64), 0.0, 1.0) * 255.0).astype(np.uint8)
         if intensity_field is not None
-        else np.zeros(num_points, dtype=np.float32)
+        else np.zeros(num_points, dtype=np.uint8)
     )
 
     lidar_ids = np.full(num_points, int(LidarID.LIDAR_TOP), dtype=np.uint8)

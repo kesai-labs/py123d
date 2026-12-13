@@ -57,6 +57,7 @@ from py123d.parser.griffin.utils.griffin_constants import (
     GRIFFIN_BOX_DETECTIONS_SE3_METADATA,
     GRIFFIN_CAMERA_HEIGHT,
     GRIFFIN_CAMERA_WIDTH,
+    GRIFFIN_LIDAR_MODEL,
     GRIFFIN_LIDAR_PERIOD_US,
     GRIFFIN_LIDAR_SENSOR_NAME,
     GRIFFIN_SPLITS,
@@ -252,6 +253,7 @@ class GriffinLogParser(BaseLogParser):
                     lidar_name=GRIFFIN_LIDAR_SENSOR_NAME,
                     lidar_id=LidarID.LIDAR_TOP,
                     lidar_to_imu_se3=sensor_to_ego_pose_se3(self._calib_dir, GRIFFIN_LIDAR_SENSOR_NAME),
+                    lidar_model=GRIFFIN_LIDAR_MODEL,
                 )
             }
         )

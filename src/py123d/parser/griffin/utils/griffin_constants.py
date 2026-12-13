@@ -25,6 +25,7 @@ from typing import Any, Dict, List
 
 from py123d.datatypes.detections.box_detections_metadata import BoxDetectionsSE3Metadata
 from py123d.datatypes.sensors.base_camera import CameraID
+from py123d.datatypes.sensors.lidar import LidarModel, LidarScanPattern
 from py123d.geometry import PoseSE3
 from py123d.parser.registry import GriffinBoxDetectionLabel
 
@@ -88,6 +89,11 @@ GRIFFIN_LIDAR_SENSOR_NAME: str = "lidar_top"
 # ``N * GRIFFIN_LIDAR_PERIOD_US`` microseconds (see official converter's
 # ``_frame_number_to_nuscenes_timestamp``).
 GRIFFIN_LIDAR_PERIOD_US: int = 100_000
+
+# The lidar is a simulated spinning lidar of CARLA with 80 beams [1]_. The files give no ring and no beam elevations.
+GRIFFIN_LIDAR_MODEL: LidarModel = LidarModel(
+    "CARLA ray-cast lidar (80 beams)", LidarScanPattern.SPINNING, num_lasers=80
+)
 
 # ----------------------------------------------------------------------------------------------------------------------
 # Detections
