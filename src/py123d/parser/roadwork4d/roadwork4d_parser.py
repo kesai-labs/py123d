@@ -25,6 +25,8 @@ from py123d.datatypes import (
     LaneType,
     LidarID,
     LidarMetadata,
+    LidarModel,
+    LidarScanPattern,
     LogMetadata,
     MapMetadata,
     PinholeCameraMetadata,
@@ -258,7 +260,12 @@ class ROADWork4DLogParser(BaseLogParser):
             is_undistorted=False,
             camera_to_imu_se3=PoseSE3.from_R_t(_CAMERA_TO_IMU, np.zeros(3)),
         )
-        lidar_metadata = LidarMetadata("depth_pseudo_lidar", LidarID.LIDAR_FRONT)
+        # A point cloud computed from the depth maps of the camera, not measured by a lidar.
+        lidar_metadata = LidarMetadata(
+            "depth_pseudo_lidar",
+            LidarID.LIDAR_FRONT,
+            lidar_model=LidarModel("pseudo lidar from camera depth", LidarScanPattern.UNKNOWN),
+        )
         normalized_k = [intrinsics.fx / width, intrinsics.fy / height, intrinsics.cx / width, intrinsics.cy / height]
         depth_path = Path("depth") / self.name / "depth.h5"
         if self.include_depth and not (self.root / depth_path).is_file():
