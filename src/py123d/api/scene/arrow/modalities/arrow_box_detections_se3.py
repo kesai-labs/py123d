@@ -18,6 +18,8 @@ from py123d.geometry.bounding_box import BoundingBoxSE3
 from py123d.geometry.geometry_index import BoundingBoxSE3Index, Vector3DIndex
 from py123d.geometry.utils.kinematics_se3 import linear_velocity_global
 from py123d.geometry.vector import Vector3D
+from py123d.parser.physical_ai_av.utils.physical_ai_av_tram_sections import tram_trailers_as_train
+from py123d.parser.registry import PhysicalAIAVBoxDetectionLabel
 
 # ------------------------------------------------------------------------------------------------------------------
 # Writer
@@ -318,6 +320,8 @@ def _deserialize_box_detections_se3(
                 velocity_3d=get_optional_array_mixin(_velocity, Vector3D),  # type: ignore
             )
         )
+    if box_detection_label_class is PhysicalAIAVBoxDetectionLabel:  # a tram's trailer sections read as train
+        box_detections_list = tram_trailers_as_train(box_detections_list)
     return BoxDetectionsSE3(
         box_detections=box_detections_list,
         timestamp=timestamp,
