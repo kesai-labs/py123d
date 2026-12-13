@@ -5,6 +5,7 @@ from py123d.datatypes.detections.box_detections_metadata import BoxDetectionsSE3
 from py123d.datatypes.map_objects import RoadLineType
 from py123d.datatypes.map_objects.map_layer_types import IntersectionType, LaneType, StopZoneType
 from py123d.datatypes.sensors import LidarID
+from py123d.datatypes.sensors.lidar import LidarModel, LidarScanPattern
 from py123d.datatypes.time import Timestamp
 from py123d.datatypes.vehicle_state.ego_state_metadata import EgoStateSE3Metadata
 from py123d.geometry.pose import PoseSE3
@@ -39,6 +40,18 @@ NUPLAN_LIDAR_DICT = {
     2: LidarID.LIDAR_SIDE_RIGHT,
     3: LidarID.LIDAR_BACK,
     4: LidarID.LIDAR_FRONT,
+}
+
+# The lidar models, from the ``model`` field of the nuPlan database (table ``lidar``, the merged cloud):
+# "Hesai Pandar 40P-T/40P-LA/40P-RA/20P-F/20P-B", i.e. a Pandar40P on the top, left and right and a Pandar20P on the
+# front and back. All spin. The number of lasers is that of the model name (the rings of the files take the values 0 to
+# 39 and 0 to 19). nuPlan gives no laser elevations.
+NUPLAN_LIDAR_MODELS: Final[Dict[LidarID, LidarModel]] = {
+    LidarID.LIDAR_TOP: LidarModel("Hesai Pandar40P", LidarScanPattern.SPINNING, num_lasers=40),
+    LidarID.LIDAR_SIDE_LEFT: LidarModel("Hesai Pandar40P", LidarScanPattern.SPINNING, num_lasers=40),
+    LidarID.LIDAR_SIDE_RIGHT: LidarModel("Hesai Pandar40P", LidarScanPattern.SPINNING, num_lasers=40),
+    LidarID.LIDAR_BACK: LidarModel("Hesai Pandar20P", LidarScanPattern.SPINNING, num_lasers=20),
+    LidarID.LIDAR_FRONT: LidarModel("Hesai Pandar20P", LidarScanPattern.SPINNING, num_lasers=20),
 }
 
 NUPLAN_DATA_SPLITS: Set[str] = {

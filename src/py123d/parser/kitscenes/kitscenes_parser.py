@@ -10,8 +10,9 @@ from typing import Dict, Iterator, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 import numpy.typing as npt
+import pyarrow.parquet as pq
 
-from py123d.datatypes import EgoStateSE3, LidarMetadata, LogMetadata, Timestamp
+from py123d.datatypes import EgoStateSE3, LidarMetadata, LidarModel, LogMetadata, Timestamp
 from py123d.datatypes.sensors.pinhole_camera import PinholeCameraMetadata, PinholeIntrinsics
 from py123d.datatypes.sensors.radar import RadarMetadata
 from py123d.geometry import PoseSE3
@@ -33,7 +34,11 @@ from py123d.parser.kitscenes.kitscenes_constants import (
     DATASET_NAME,
     FRAME_INDEX_WIDTH,
     KITSCENES_EGO_STATE_SE3_METADATA,
+    KITSCENES_LIDAR_MODELS,
     KITSCENES_SPLITS,
+    KITSCENES_TOP_LIDAR_MODEL_OT128,
+    KITSCENES_TOP_LIDAR_MODEL_VLS128,
+    KITSCENES_VLS128_COLUMNS,
     LIDAR_ID_MAPPING,
     MAP_FILE,
     MAP_ORIGIN_FILE,
@@ -301,8 +306,21 @@ def _load_lidar_metadatas(calibration_path: Path) -> Dict[str, LidarMetadata]:
             lidar_name=lidar_name,
             lidar_id=lidar_id,
             lidar_to_imu_se3=PoseSE3.from_transformation_matrix(np.array(entry["T_to_reference"], dtype=np.float64)),
+            lidar_model=_get_kitscenes_lidar_model(calibration_path.parent.parent, lidar_name),
         )
     return lidar_metadatas
+
+
+def _get_kitscenes_lidar_model(scene_dir: Path, lidar_name: str) -> Optional[LidarModel]:
+    """The :class:`LidarModel` of a lidar of a scene. The roof lidar is a VLS-128 or an OT128 depending on the scene,
+    told apart by the number of columns of its organized cloud (``pcl_width`` of the parquet metadata)."""
+    if lidar_name != "lidar_top":
+        return KITSCENES_LIDAR_MODELS.get(lidar_name)
+    first_file = next(iter(sorted((scene_dir / lidar_name).glob("*.parquet"))), None)
+    if first_file is None:
+        return None
+    width = int((pq.read_schema(first_file).metadata or {}).get(b"pcl_width", b"0"))
+    return KITSCENES_TOP_LIDAR_MODEL_VLS128 if width == KITSCENES_VLS128_COLUMNS else KITSCENES_TOP_LIDAR_MODEL_OT128
 
 
 def _infer_location(map_origin_path: Path) -> Optional[str]:

@@ -143,6 +143,12 @@ def _read_pcd_fields(pcd_path: Path) -> Tuple[Dict[str, np.ndarray], int]:
 def load_nureasoning_point_cloud_data_from_path(pcd_path: Path) -> Tuple[np.ndarray, Dict[str, np.ndarray]]:
     """Load a nuReasoning lidar point cloud from a ``.pcd`` file.
 
+    The files have the fields x, y, z, intensity, lidar_info, ring, azimuth, range, is_second_return and
+    lidar_confidence. The ring is kept as :attr:`LidarFeature.CHANNEL`, lidar_info as :attr:`LidarFeature.IDS`, the
+    range (top lidar only, NaN for the others) as :attr:`LidarFeature.RANGE` and is_second_return as
+    :attr:`LidarFeature.RETURN_INDEX`. The azimuth (the measured azimuth of every point in 0.01 degrees, not a firing
+    index) and lidar_confidence are not kept.
+
     :param pcd_path: Path to the ``.pcd`` file.
     :return: A tuple of (xyz point cloud of shape ``(N, 3)``, feature dict keyed by serialized
         :class:`LidarFeature`).
@@ -163,5 +169,12 @@ def load_nureasoning_point_cloud_data_from_path(pcd_path: Path) -> Tuple[np.ndar
         LidarFeature.CHANNEL.serialize(): fields["ring"].astype(np.uint8),
         LidarFeature.IDS.serialize(): lidar_ids,
     }
+    # The range is only given for the points of the top lidar (NaN for the others): it is the distance from the
+    # top lidar, whose pose nuReasoning does not publish.
+    if "range" in fields:
+        point_cloud_features[LidarFeature.RANGE.serialize()] = fields["range"].astype(np.float32)
+    # Every lidar stores second returns as points of the sweep, flagged in ``is_second_return``.
+    if "is_second_return" in fields:
+        point_cloud_features[LidarFeature.RETURN_INDEX.serialize()] = fields["is_second_return"].astype(np.uint8)
 
     return point_cloud_3d, point_cloud_features

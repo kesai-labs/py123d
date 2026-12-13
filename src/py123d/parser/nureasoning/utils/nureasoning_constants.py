@@ -4,6 +4,7 @@ from py123d.datatypes.detections import TrafficLightStatus
 from py123d.datatypes.detections.box_detections_metadata import BoxDetectionsSE3Metadata
 from py123d.datatypes.map_objects.map_layer_types import IntersectionType, LaneType, RoadLineType
 from py123d.datatypes.sensors import LidarID
+from py123d.datatypes.sensors.lidar import LidarModel, LidarScanPattern
 from py123d.datatypes.sensors.base_camera import CameraID
 from py123d.parser.registry import NureasoningBoxDetectionLabel
 
@@ -39,6 +40,16 @@ NUREASONING_LIDAR_DICT: Final[Dict[int, LidarID]] = {
     2: LidarID.LIDAR_SIDE_LEFT,
     3: LidarID.LIDAR_SIDE_RIGHT,
     4: LidarID.LIDAR_BACK,
+}
+
+# The lidar models. nuReasoning publishes neither the models nor a calibration of its lidars. All five spin: the
+# azimuth field of the files covers the full circle for every lidar_info, and so does every ring of lidars 1 to 4.
+# Their rings take the values 0 to 127 (over 20 sweeps of two clips), so every lidar has 128 lasers.
+NUREASONING_LIDAR_MODELS: Final[Dict[LidarID, LidarModel]] = {
+    lidar_id: LidarModel(
+        f"nuReasoning lidar {lidar_info} (model not published)", LidarScanPattern.SPINNING, num_lasers=128
+    )
+    for lidar_info, lidar_id in NUREASONING_LIDAR_DICT.items()
 }
 
 

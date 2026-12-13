@@ -15,11 +15,17 @@ from py123d.datatypes import LidarFeature
 from py123d.datatypes.sensors.radar import RADAR_FEATURE_DTYPES, RadarFeature
 from py123d.geometry import PoseSE3
 from py123d.geometry.transform import reframe_points_3d_array
-from py123d.parser.kitscenes.kitscenes_constants import CALIBRATION_FILE, LIDAR_ID_MAPPING, RADAR_ID_MAPPING
+from py123d.parser.kitscenes.kitscenes_constants import (
+    CALIBRATION_FILE,
+    KITSCENES_VLS128_COLUMNS,
+    LIDAR_ID_MAPPING,
+    RADAR_ID_MAPPING,
+)
 
 # Lidar coordinates are stored as int32 in units of the ``discretization_resolution`` file metadata (5 mm).
 _DEFAULT_DISCRETIZATION_RESOLUTION = 0.005
 _LIDAR_COLUMNS = ["x", "y", "z", "reflectivity", "timestamp", "ring"]
+_OPTIONAL_LIDAR_COLUMNS = ["sensor_specific_data"]
 _RADAR_COLUMNS = ["x", "y", "z", "rcs", "range_rate", "azimuth_std", "elevation_std", "timestamp", "detection_id"]
 
 
@@ -44,6 +50,11 @@ def load_kitscenes_point_cloud_data_from_path(
 
     Points are stored in the sensor frame without ego-motion compensation. They are transformed to the ego frame
     using the extrinsic from the scene's ``calib.json``. Invalid returns, stored as points at the origin, are removed.
+    The ring is kept as :attr:`~LidarFeature.CHANNEL`. For the organized clouds of the spinning lidars (roof and
+    corner), the column of every point is kept as :attr:`~LidarFeature.COLUMN` (the firing; see
+    :func:`_organized_cloud_columns`), and for the Hesai lidars the return (bit 8 of ``sensor_specific_data``) as
+    :attr:`~LidarFeature.RETURN_INDEX`. The Seyond lidars (front, rear, left, right) store unorganized clouds with ring
+    0 only.
 
     :param parquet_path: Absolute path to ``<scene>/<lidar_name>/<frame_index>.parquet``.
     :return: ``(point_cloud_3d, point_cloud_features)`` with xyz float32 in the ego frame and feature arrays.
@@ -53,7 +64,9 @@ def load_kitscenes_point_cloud_data_from_path(
     lidar_id = LIDAR_ID_MAPPING[lidar_name]
     lidar_to_imu_se3 = _load_sensor_to_imu_se3(parquet_path.parent.parent / CALIBRATION_FILE, lidar_name)
 
-    table = pq.read_table(parquet_path, columns=_LIDAR_COLUMNS)
+    schema = pq.read_schema(parquet_path)
+    columns = _LIDAR_COLUMNS + [name for name in _OPTIONAL_LIDAR_COLUMNS if name in schema.names]
+    table = pq.read_table(parquet_path, columns=columns)
     file_metadata = table.schema.metadata or {}
     resolution = float(file_metadata.get(b"discretization_resolution", _DEFAULT_DISCRETIZATION_RESOLUTION))
 
@@ -73,7 +86,66 @@ def load_kitscenes_point_cloud_data_from_path(
         LidarFeature.CHANNEL.serialize(): table.column("ring").to_numpy()[valid].astype(np.uint8),
         LidarFeature.TIMESTAMPS.serialize(): _seconds_to_us(table.column("timestamp").to_numpy()[valid]),
     }
+
+    # The column (firing) of every point of an organized cloud, and the second returns of the Hesai lidars.
+    ring = table.column("ring").to_numpy()
+    sensor_specific_data = (
+        table.column("sensor_specific_data").to_numpy() if "sensor_specific_data" in table.column_names else None
+    )
+    height = int(file_metadata.get(b"pcl_height", b"1"))
+    width = int(file_metadata.get(b"pcl_width", str(len(ring)).encode()))
+    column, return_index = _organized_cloud_columns(ring, height, width, sensor_specific_data, valid)
+    if column is not None:
+        point_cloud_features[LidarFeature.COLUMN.serialize()] = column[valid]
+    if return_index is not None and _is_hesai(lidar_name, width):
+        point_cloud_features[LidarFeature.RETURN_INDEX.serialize()] = return_index[valid]
     return point_cloud_3d, point_cloud_features
+
+
+def _is_hesai(lidar_name: str, width: int) -> bool:
+    """Whether a lidar is a Hesai (corner lidars, and the OT128 roof lidar of 2026), whose ``sensor_specific_data``
+    flags the second returns in bit 8 (KITScenes devkit, docs/sensors.md). The Velodyne roof lidar of 2025 has
+    :data:`KITSCENES_VLS128_COLUMNS` columns, the Seyond lidars have no organized cloud."""
+    if lidar_name.startswith("lidar_corner"):
+        return True
+    return lidar_name == "lidar_top" and width != KITSCENES_VLS128_COLUMNS
+
+
+def _organized_cloud_columns(
+    ring: npt.NDArray[np.uint8],
+    height: int,
+    width: int,
+    sensor_specific_data: Optional[npt.NDArray[np.uint16]],
+    valid: Optional[npt.NDArray[np.bool_]] = None,
+) -> Tuple[Optional[npt.NDArray[np.uint16]], Optional[npt.NDArray[np.uint8]]]:
+    """The column (firing) and the return of every point of an organized cloud of ``height`` rings by ``width``.
+
+    The files store the organized cloud of a spinning lidar either ring by ring (the roof lidars: ``ring == i //
+    width``) or firing by firing (the corner lidars: ``ring == i % height``), with the invalid returns in place. A
+    Hesai lidar stores two returns: the files then alternate a column of first returns and one of second returns of the
+    same firing, the second ones with bit 8 of ``sensor_specific_data`` set. The column of a point is then its firing.
+
+    :return: ``(column, return_index)`` for every point of the file (before removing the invalid returns), each
+        ``None`` if the cloud is not organized or the layout is not one of the above.
+    """
+    count = len(ring)
+    if height <= 1 or count != height * width:
+        return None, None
+    index = np.arange(count)
+    if np.array_equal(ring, index // width):
+        column = index % width
+    elif np.array_equal(ring, index % height):
+        column = index // height
+    else:
+        return None, None
+    return_index = None
+    if sensor_specific_data is not None:
+        return_index = ((sensor_specific_data.astype(np.int64) >> 8) & 1).astype(np.uint8)
+        # Two returns per firing: odd columns hold the second returns.
+        checked = slice(None) if valid is None else valid
+        if width % 2 == 0 and np.array_equal(return_index[checked], (column[checked] % 2).astype(np.uint8)):
+            column = column // 2
+    return column.astype(np.uint16), return_index
 
 
 def load_kitscenes_radar_timestamp_us(parquet_path: Union[Path, str]) -> Optional[int]:

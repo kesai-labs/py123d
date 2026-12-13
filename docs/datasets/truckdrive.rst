@@ -110,6 +110,16 @@ Available Modalities
       - :class:`~py123d.datatypes.LidarID.LIDAR_SIDE_LEFT` (Ouster, sideward left)
       - :class:`~py123d.datatypes.LidarID.LIDAR_SIDE_RIGHT` (Ouster, sideward right)
 
+      Per-point time is in microseconds on the scene clock (file time plus the offset of every point).
+      The Aeva stream keeps the intensity (column 4 of the files, in dB, mapped to uint8 in steps of 0.308 dB),
+      the radial velocity in m/s (column 3), the reflectivity (column 5, float) and the sensor 1 to 7 (column 7).
+      The pose of every Aeva sensor is in ``LidarMetadata.sensors_to_imu_se3``. The velocity vector of the files
+      (columns 8 to 10) is not kept: it is the radial velocity times the unit ray from the sensor.
+      The devkit README swaps columns 3 and 4; the order above is the one of the data.
+      The Ouster streams keep the reflectivity (column 5, 0 to 255) as intensity and the ring (column 6) as channel.
+      The Ouster signal (column 3) is not kept.
+      Lidar models: Aeva Aeries II (raster scan), Ouster OS1-128 (forward center) and OS0-128 (sideward).
+
 
 .. dropdown:: Dataset Specific
 

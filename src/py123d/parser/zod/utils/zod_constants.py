@@ -22,7 +22,7 @@ import numpy as np
 
 from py123d.datatypes.detections.box_detections_metadata import BoxDetectionsSE3Metadata
 from py123d.datatypes.sensors.base_camera import CameraID
-from py123d.datatypes.sensors.lidar import LidarID
+from py123d.datatypes.sensors.lidar import LidarID, LidarModel, LidarScanPattern
 from py123d.datatypes.sensors.radar import RadarID
 from py123d.datatypes.vehicle_state.ego_state_metadata import EgoStateSE3Metadata
 from py123d.geometry import PoseSE3
@@ -68,6 +68,14 @@ ZOD_LIDAR_DIODE_RANGES: List[Tuple[LidarID, str, int, int]] = [
     (LidarID.LIDAR_SIDE_RIGHT, "vlp16_right", 129, 144),
     (LidarID.LIDAR_SIDE_LEFT, "vlp16_left", 145, 160),
 ]
+
+# The lidar models (ZOD paper, arXiv:2305.02008, Sec. 3.1): a spinning Velodyne VLS-128 on the roof and two spinning
+# Velodyne VLP-16. The channel of a point is its diode index within its lidar (0-based). ZOD gives no laser elevations.
+ZOD_LIDAR_MODELS: Dict[LidarID, LidarModel] = {
+    LidarID.LIDAR_TOP: LidarModel("Velodyne VLS-128", LidarScanPattern.SPINNING, num_lasers=128),
+    LidarID.LIDAR_SIDE_RIGHT: LidarModel("Velodyne VLP-16", LidarScanPattern.SPINNING, num_lasers=16),
+    LidarID.LIDAR_SIDE_LEFT: LidarModel("Velodyne VLP-16", LidarScanPattern.SPINNING, num_lasers=16),
+}
 
 # Points inside this box (in the VLS-128 frame: x right, y forward, z up) are returns from the ego vehicle, removed as
 # the devkit does by default (``zod/data_classes/sensor.py``, ``EGO_RETURNS_BOX``).

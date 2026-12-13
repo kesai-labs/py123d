@@ -88,6 +88,8 @@ Available Modalities
 
       - :class:`~py123d.datatypes.sensors.LidarID.LIDAR_TOP`: lidar_top (80-beam, 10 Hz, ego frame)
 
+      The float intensity of the files (0 to 1) is stored as uint8, scaled by 255.
+
 
 .. dropdown:: Dataset Specific
 

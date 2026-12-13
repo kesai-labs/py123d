@@ -29,7 +29,9 @@ from py123d.parser.base_dataset_parser import BaseLogParser, ModalitiesSync, Par
 from py123d.parser.truckdrive.truckdrive_constants import (
     AEVA_JOINT_LIDAR_REL_PATH,
     AEVA_LIDAR_ID,
+    AEVA_LIDAR_MODEL,
     AEVA_REFERENCE_LIDAR_FRAME,
+    AEVA_SENSOR_FRAMES,
     CAMERA_ID_MAPPING,
     DATASET_NAME,
     DEFAULT_REAR_AXLE_TO_CENTER_X_M,
@@ -42,6 +44,7 @@ from py123d.parser.truckdrive.truckdrive_constants import (
     DEFAULT_WHEEL_BASE_M,
     EGO_FRAME,
     OUSTER_LIDAR_ID_MAPPING,
+    OUSTER_LIDAR_MODELS,
     TEST_SCENES,
     VAL_SCENES,
     VELODYNE_FRAME,
@@ -94,6 +97,8 @@ class TruckDriveLogParser(BaseLogParser):
             lidar_name="aeva_joint_lidars",
             lidar_id=AEVA_LIDAR_ID,
             lidar_to_imu_se3=self._transform_tree.lookup(AEVA_REFERENCE_LIDAR_FRAME, EGO_FRAME),
+            lidar_model=AEVA_LIDAR_MODEL,
+            sensors_to_imu_se3=self._build_aeva_sensor_poses(),
         )
         self._aeva_index = build_sync_file_index(
             self._scene_dir / "lidar" / "aeva" / "joint_lidars" / "points",
@@ -236,8 +241,22 @@ class TruckDriveLogParser(BaseLogParser):
                 lidar_name=ouster_name,
                 lidar_id=lidar_id,
                 lidar_to_imu_se3=self._transform_tree.lookup(ouster_frame, EGO_FRAME),
+                lidar_model=OUSTER_LIDAR_MODELS.get(ouster_name),
             )
         return metadata
+
+    def _build_aeva_sensor_poses(self) -> Optional[Dict[int, PoseSE3]]:
+        """The pose of every Aeva of the joint stream in the ego frame, keyed by its sensor_id (column 7).
+
+        Only the sensor_ids whose frame is known (:data:`AEVA_SENSOR_FRAMES`) and in the calibration of the scene.
+        """
+        poses: Dict[int, PoseSE3] = {}
+        for sensor_id, frame in AEVA_SENSOR_FRAMES.items():
+            try:
+                poses[sensor_id] = self._transform_tree.lookup(frame, EGO_FRAME)
+            except (KeyError, ValueError):
+                logger.warning("TruckDrive calibration of %s has no frame %s.", self._scene_name, frame)
+        return poses or None
 
     def _build_aeva_lidar(self, synced_file: SyncedFile, timestamp: Timestamp) -> ParsedLidar:
         relative_path = self._scene_rel_dir / AEVA_JOINT_LIDAR_REL_PATH / synced_file.filename

@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Dict, Tuple
 
 from py123d.datatypes.sensors.base_camera import CameraID
-from py123d.datatypes.sensors.lidar import LidarID
+from py123d.datatypes.sensors.lidar import LidarID, LidarModel, LidarScanPattern
 
 DATASET_NAME = "truckdrive"
 
@@ -518,5 +518,37 @@ OUSTER_LIDAR_ID_MAPPING: Dict[str, LidarID] = {
 }
 
 AEVA_LIDAR_ID = LidarID.LIDAR_AEVAS_JOINED
+
+# Lidar models. The TruckDrive paper (arXiv:2603.02413, Sec. 3.2 and Tab. 2) names "7 FMCW LiDARs (AEVA Aeries II)"
+# with about 100 lines and a field of view of 120 x 30 degrees, and "3 short-range LiDARs (Ouster OS0/OS1)" with 128
+# rings (the ring column of the files has the values 0 to 127). Which Ouster is which model comes from the data: in
+# the frame of its sensor, the rings of forward_center span 43 degrees (OS1, 45 degrees), those of sideward_left and
+# sideward_right 91 degrees (OS0, 90 degrees). The Aevas scan line by line, and the number of lines changes from sweep
+# to sweep, so they have no fixed number of lasers. No dataset file gives the laser elevations.
+AEVA_LIDAR_MODEL = LidarModel(model_name="Aeva Aeries II", scan_pattern=LidarScanPattern.RASTER)
+OUSTER_LIDAR_MODELS: Dict[str, LidarModel] = {
+    "forward_center": LidarModel("Ouster OS1-128", LidarScanPattern.SPINNING, num_lasers=128),
+    "sideward_left": LidarModel("Ouster OS0-128", LidarScanPattern.SPINNING, num_lasers=128),
+    "sideward_right": LidarModel("Ouster OS0-128", LidarScanPattern.SPINNING, num_lasers=128),
+}
+
+# The Aeva sensor of every value of column 7 (sensor_id) of the joint Aeva files, as a frame of the calibration tree.
+# TruckDrive does not document it. It was found from the data: the velocity vector of a point (columns 8 to 10) is its
+# radial velocity (column 3) times the unit vector from its sensor to the point, and the sensor origin that fits the
+# points of one sensor_id best is, to 1 mm, the origin of the frame below (scenes scene_23_54 and scene_35_17). The
+# sensor_ids 4 and 5 are in neither scene, so their frames (two of rearward_right_narrow and sideward_left_wide) are
+# not given.
+AEVA_SENSOR_FRAMES: Dict[int, str] = {
+    1: "lidar_aeva_forward_left_narrow",
+    2: "lidar_aeva_forward_right_narrow",
+    3: "lidar_aeva_rearward_left_narrow",
+    6: "lidar_aeva_sideward_right_wide",
+    7: "lidar_aeva_forward_center_wide",
+}
+
+# Column 4 of the Aeva files is the intensity in dB, on a grid of AEVA_INTENSITY_DB_STEP dB (-75 to -15 dB in the
+# scenes we checked, within 1e-4 dB of the grid). It is stored as the uint8 INTENSITY = 255 + dB / step, which keeps
+# every value apart and orders them as the dB do (dB = (INTENSITY - 255) * step).
+AEVA_INTENSITY_DB_STEP: float = 0.308141
 
 TRUCKDRIVE_SPLITS: Tuple[str, ...] = ("truckdrive_train", "truckdrive_val", "truckdrive_test")

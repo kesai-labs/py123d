@@ -1,7 +1,7 @@
 from typing import Dict, List
 
 from py123d.datatypes.detections.box_detections_metadata import BoxDetectionsSE3Metadata
-from py123d.datatypes.sensors.lidar import LidarID, LidarMergedMetadata, LidarMetadata
+from py123d.datatypes.sensors.lidar import LidarID, LidarMergedMetadata, LidarMetadata, LidarModel, LidarScanPattern
 from py123d.datatypes.sensors.pinhole_camera import CameraID, PinholeDistortion, PinholeIntrinsics
 from py123d.datatypes.vehicle_state.ego_state_metadata import EgoStateSE3Metadata
 from py123d.geometry import PoseSE3
@@ -23,6 +23,14 @@ PANDASET_CAMERA_MAPPING: Dict[str, CameraID] = {
 PANDASET_LIDAR_MAPPING: Dict[str, LidarID] = {
     "main_pandar64": LidarID.LIDAR_TOP,
     "front_gt": LidarID.LIDAR_FRONT,
+}
+
+# The lidar models (PandaSet devkit and website): a spinning Hesai Pandar64 on the roof and a forward-facing Hesai
+# PandarGT, a solid-state lidar that scans its field of view line by line. The files hold x, y, z, the intensity, the
+# time and the lidar (column ``d``), so there is no laser index, and no file gives the laser elevations.
+PANDASET_LIDAR_MODELS: Dict[str, LidarModel] = {
+    "main_pandar64": LidarModel("Hesai Pandar64", LidarScanPattern.SPINNING, num_lasers=64),
+    "front_gt": LidarModel("Hesai PandarGT", LidarScanPattern.RASTER),
 }
 
 
@@ -286,6 +294,7 @@ def _build_pandaset_lidar_merged_metadata() -> LidarMergedMetadata:
             lidar_id=lidar_type,
             lidar_to_imu_se3=extrinsic_to_imu(PANDASET_LIDAR_EXTRINSICS[lidar_name]),
             segmentation_label_class=segmentation_label_class,
+            lidar_model=PANDASET_LIDAR_MODELS[lidar_name],
         )
     return LidarMergedMetadata(lidar_metadata)
 
