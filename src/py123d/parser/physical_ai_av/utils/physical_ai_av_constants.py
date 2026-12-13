@@ -33,6 +33,7 @@ def hyperion_lidar_model(row_elevations_rad: Optional[Sequence[float]]) -> Lidar
         return LidarModel(HYPERION_LIDAR_MODEL_NAME, LidarScanPattern.SPINNING, num_lasers=HYPERION_LIDAR_NUM_LASERS)
     return LidarModel(HYPERION_LIDAR_MODEL_NAME, LidarScanPattern.SPINNING, laser_elevations=row_elevations_rad)
 
+
 # PHYSICAL_AI_AV_CAMERAS: List[str] = [
 #     "camera_front_wide_120fov",
 #     "camera_front_tele_30fov",

@@ -25,8 +25,10 @@ class _FakeLidarReader:
         return self._rays[name]
 
     def get_frame_ray_bundle_return_data(self, ts, name, return_index=0):
-        return {"distance_m": np.array([2.0, 0.0, 5.0], dtype=np.float32),
-                "intensity": np.array([0.5, 0.0, 1.0], dtype=np.float32)}[name]
+        return {
+            "distance_m": np.array([2.0, 0.0, 5.0], dtype=np.float32),
+            "intensity": np.array([0.5, 0.0, 1.0], dtype=np.float32),
+        }[name]
 
     def get_frame_ray_bundle_return_valid_mask(self, ts):
         return np.array([[True, False, True]])

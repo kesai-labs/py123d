@@ -19,8 +19,9 @@ def test_range_image_pixels_follow_the_devkit_order():
     from py123d.parser.wod.wod_perception_sensor_io import _range_image_pixels_of_points
 
     # The calibrations come unsorted; the devkit iterates them sorted by name (TOP = 1, FRONT = 2).
-    frame = SimpleNamespace(context=SimpleNamespace(laser_calibrations=[SimpleNamespace(name=2),
-                                                                        SimpleNamespace(name=1)]))
+    frame = SimpleNamespace(
+        context=SimpleNamespace(laser_calibrations=[SimpleNamespace(name=2), SimpleNamespace(name=1)])
+    )
     top = np.array([[0.0, 5.0, 0.0], [7.0, 0.0, 8.0]])
     front = np.array([[0.0, 0.0], [0.0, 3.0]])
     range_images = {1: [_range_image(top)], 2: [_range_image(front)]}

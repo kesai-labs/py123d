@@ -4,8 +4,8 @@ from py123d.datatypes.detections import TrafficLightStatus
 from py123d.datatypes.detections.box_detections_metadata import BoxDetectionsSE3Metadata
 from py123d.datatypes.map_objects.map_layer_types import IntersectionType, LaneType, RoadLineType
 from py123d.datatypes.sensors import LidarID
-from py123d.datatypes.sensors.lidar import LidarModel, LidarScanPattern
 from py123d.datatypes.sensors.base_camera import CameraID
+from py123d.datatypes.sensors.lidar import LidarModel, LidarScanPattern
 from py123d.parser.registry import NureasoningBoxDetectionLabel
 
 

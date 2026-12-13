@@ -4,8 +4,8 @@ from dataclasses import dataclass, field
 from typing import Dict, Literal, Optional
 
 from py123d.common.io.camera.video_codec_config import VideoCodecConfig
-from py123d.common.io.lidar.point_cloud_codec_config import PointCloudCodecConfig
 from py123d.common.io.lidar.per_lidar_codec import SMALLEST
+from py123d.common.io.lidar.point_cloud_codec_config import PointCloudCodecConfig
 from py123d.common.io.lidar.point_cloud_codec_registry import point_cloud_codec_names
 
 # Camera store options of the dataset configurations ("label_png" is chosen internally for label cameras).
@@ -88,7 +88,6 @@ class LogWriterConfig:
                 assert codec in valid, f"Invalid Lidar codec, got {codec}."
             if SMALLEST in routed:
                 assert self.lidar_codec_spinning, f'The lidar codec "{SMALLEST}" needs lidar_codec_spinning.'
-
 
         assert self.radar_store_option in {
             "path",

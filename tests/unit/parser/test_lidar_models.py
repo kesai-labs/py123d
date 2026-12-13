@@ -43,8 +43,12 @@ def test_once_kitti360_griffin():
     from py123d.parser.kitti360.utils.kitti360_constants import KITTI360_LIDAR_MODEL
     from py123d.parser.once.utils.once_constants import ONCE_LIDAR_MERGED_METADATA
 
-    _check(ONCE_LIDAR_MERGED_METADATA[LidarID.LIDAR_TOP].lidar_model, "40-beam roof lidar (model not published)",
-           LidarScanPattern.SPINNING, 40)
+    _check(
+        ONCE_LIDAR_MERGED_METADATA[LidarID.LIDAR_TOP].lidar_model,
+        "40-beam roof lidar (model not published)",
+        LidarScanPattern.SPINNING,
+        40,
+    )
     _check(KITTI360_LIDAR_MODEL, "Velodyne HDL-64E", LidarScanPattern.SPINNING, 64)
     _check(GRIFFIN_LIDAR_MODEL, "CARLA ray-cast lidar (80 beams)", LidarScanPattern.SPINNING, 80)
 
@@ -54,8 +58,9 @@ def test_pandaset():
 
     top = PANDASET_LIDAR_MERGED_METADATA[LidarID.LIDAR_TOP].lidar_model
     _check(top, "Hesai Pandar64", LidarScanPattern.SPINNING, 64)
-    _check(PANDASET_LIDAR_MERGED_METADATA[LidarID.LIDAR_FRONT].lidar_model, "Hesai PandarGT", LidarScanPattern.RASTER,
-           None)
+    _check(
+        PANDASET_LIDAR_MERGED_METADATA[LidarID.LIDAR_FRONT].lidar_model, "Hesai PandarGT", LidarScanPattern.RASTER, None
+    )
 
 
 def test_zod():
@@ -93,8 +98,9 @@ def test_physical_ai_av_row_elevations(tmp_path):
     folder.mkdir(parents=True)
     index = pd.MultiIndex.from_tuples([("clip", "lidar_top_360fov")], names=["clip_id", "sensor_name"])
     parameters = {"row_elevations_rad": [0.25, 0.0, -0.25], "n_rows": 3}
-    pd.DataFrame({"model_type": ["row-offset-spinning"], "model_parameters": [json.dumps(parameters)]},
-                 index=index).to_parquet(folder / "lidar_intrinsics.offline.chunk_0003.parquet")
+    pd.DataFrame(
+        {"model_type": ["row-offset-spinning"], "model_parameters": [json.dumps(parameters)]}, index=index
+    ).to_parquet(folder / "lidar_intrinsics.offline.chunk_0003.parquet")
     assert _load_lidar_row_elevations(tmp_path, "clip", 3) == [0.25, 0.0, -0.25]
     assert _load_lidar_row_elevations(tmp_path, "other_clip", 3) is None
     assert _load_lidar_row_elevations(tmp_path, "clip", 4) is None
@@ -120,8 +126,7 @@ def test_ncore_lidar_model():
 
 def test_waymo():
     pytest.importorskip("tensorflow")
-    from py123d.parser.wod.wod_perception_parser import _lazy_import_tf_and_pb2
-    from py123d.parser.wod.wod_perception_parser import _get_wod_perception_lidar_model
+    from py123d.parser.wod.wod_perception_parser import _get_wod_perception_lidar_model, _lazy_import_tf_and_pb2
 
     _, dataset_pb2 = _lazy_import_tf_and_pb2()
 
@@ -132,8 +137,9 @@ def test_waymo():
     # Row 0 of the range image is the highest beam.
     assert model.laser_elevations[0] == pytest.approx(0.05) and model.laser_elevations[-1] == pytest.approx(-0.3)
 
-    front = dataset_pb2.LaserCalibration(name=dataset_pb2.LaserName.FRONT, beam_inclination_min=-1.5,
-                                         beam_inclination_max=0.5)
+    front = dataset_pb2.LaserCalibration(
+        name=dataset_pb2.LaserName.FRONT, beam_inclination_min=-1.5, beam_inclination_max=0.5
+    )
     model = _get_wod_perception_lidar_model(front)
     assert model.num_lasers == 200
     # The centres of 200 rows between the smallest and largest inclination, as the devkit computes them.
