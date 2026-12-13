@@ -2,10 +2,9 @@ Spindle Lidar Codec
 ===================
 
 `Spindle <https://github.com/nightrome/spindle-lidar>`_ (Holger Caesar) is a lidar codec for spinning lidars. It
-places every point of a sweep in the grid of firings and lasers, predicts its direction from the cell (the elevation
-of the laser, the azimuth of the firing) and stores a range and two small corrections, so that every point lies within
-a bound of its original position (2 cm by default). The intensity keeps its ranks, not its values. Solid-state lidars
-and clouds merged from several sweeps are not supported.
+places every point of a sweep in the grid of firings and lasers, predicts its direction from the cell and stores a
+range and two small corrections. Every point stays within a bound of its original position (2 cm by default). The
+order of the points and every feature are kept, and the intensity keeps its ranks, not its values.
 
 Spindle is an optional extra and no dataset uses it by default:
 
@@ -13,17 +12,31 @@ Spindle is an optional extra and no dataset uses it by default:
 
   pip install "py123d[spindle]"  # Python 3.10 or newer
 
-The codec and its adapter to 123D live in the package ``spindle-lidar``; py123d registers it as the lidar codec
-``"spindle"`` and imports the package on the first encoded or decoded sweep. Reading a log written with Spindle needs
-the package as well.
+The codec lives in the package ``spindle-lidar``. py123d registers it as the lidar codec ``"spindle"`` and imports the
+package on the first sweep that is encoded or decoded. Reading a log written with Spindle needs the package as well.
 
 
-Lidars
-------
+Which lidars use Spindle
+------------------------
 
-Spindle needs to know the lidar. By default it takes it from the ``LidarModel`` in the metadata of every lidar
-(``LidarMetadata.lidar_model``): a spinning lidar with the elevation of every laser. A dataset needs no Spindle
-configuration of its own; its parser states the lidar model once:
+Spindle is only for lidars that spin. 123D picks the codec of every lidar from the log writer configuration:
+
+.. code-block:: yaml
+
+  log_writer_config:
+    lidar_store_option: "binary"
+    lidar_codec: "kedec"             # every lidar, unless one of the next two settings picks another codec
+    lidar_codec_spinning: "spindle"  # the lidars whose lidar model says SPINNING
+    lidar_codecs: {}                 # codec by lidar, e.g. {LIDAR_TOP: spindle}; it comes first
+
+The codec of a lidar is, in this order:
+
+1. the codec in ``lidar_codecs`` under the name of its ``LidarID`` (e.g. ``LIDAR_TOP``) or its lidar name,
+2. ``lidar_codec_spinning`` if its ``LidarMetadata.lidar_model`` has the scan pattern ``SPINNING``,
+3. ``lidar_codec``.
+
+A lidar without a lidar model, or one that does not spin (``RASTER``, e.g. a solid-state lidar), gets
+``lidar_codec``. The parser of a dataset states the lidar model once:
 
 .. code-block:: python
 
@@ -31,82 +44,151 @@ configuration of its own; its parser states the lidar model once:
       lidar_name="LIDAR_TOP",
       lidar_id=LidarID.LIDAR_TOP,
       lidar_to_imu_se3=lidar_to_imu_se3,
-      lidar_model=LidarModel(
-          model_name="Velodyne HDL-32E",
-          scan_pattern=LidarScanPattern.SPINNING,
-          laser_elevations=np.deg2rad(np.linspace(-30.67, 10.67, 32)),  # by the value of LidarFeature.CHANNEL
-      ),
+      lidar_model=LidarModel(model_name="Velodyne HDL-32E", scan_pattern=LidarScanPattern.SPINNING),
   )
 
-The points need the feature ``channel`` (the laser). nuScenes and Argoverse 2 have a lidar model so far; a lidar
-without one, or one that does not spin, raises an error that names it.
+The lidar model is metadata. Spindle does not need it to code a lidar, but it refuses a lidar whose lidar model says
+that it does not spin, with an error that names the lidar. The routing above never sends it one.
 
-What the codec does with a sweep:
+A lidar file of one lidar stores the blobs of the codec of that lidar. A merged lidar file (several lidars in one
+sweep, told apart by the feature ``ids``) whose lidars use different codecs stores a per-lidar blob per sweep: the
+points of every codec are coded with that codec, and the blob records which rows went where. The reader puts every
+row back at its place. The rows of a codec that keeps the order (Spindle, LAZ, Draco, IPC) come back in the order of
+the input, the rows of kedec in the order that kedec gives. All features are kept. Logs written before, with one codec
+for all lidars, read as before.
 
-- Every lidar is coded on its own, in its sensor frame. The decoded points come lidar by lidar in the order of
-  Spindle's grid, so the order of the input is not kept (as with kedec). All points and features are kept.
-- The time of every point (feature ``timestamps``) is exact.
-- Points within 1 m of the sensor (the car itself, missing returns that a dataset stores at the sensor) are stored on a
-  plain grid of the bound, since the direction of a laser does not predict them. Points that are not finite or beyond
-  400 m are stored as they are.
 
-Alternatively, ``spindle_config`` names a configuration that is shipped with ``spindle-lidar`` and was fitted to one
-dataset: ``nuscenes_hdl32e``, ``kitti360_hdl64e`` or ``av2_vlp32c``. These keep the order of the file (Argoverse 2: up
-to equal times, the times within 1 microsecond), and KITTI-360 recovers the laser of every point from that order.
-Waymo is not supported: the adapter of ``spindle-lidar`` reads the TFRecord file, which the writer does not pass to
-the codec.
+How Spindle codes a lidar
+-------------------------
 
-Measured with the default bound of 2 cm, bits per point of the lidar blobs:
+Every lidar of a sweep is coded on its own, in the frame of the lidar:
+
+- With the Spindle configuration that ``spindle-lidar`` ships for the dataset and the lidar, where there is one.
+- Else with a configuration that is fitted on the first sweep of the lidar (a few seconds to minutes) and then reused.
+  The blob carries it (2 to 4 KB).
+- Else, or where Spindle would be larger, on a plain grid within the bound.
+
+The time of every point is kept within 1 microsecond (exact where the configuration says so), the laser and every
+other feature are exact. Encoding takes about 0.05 to 0.3 s per sweep. The first sweep of a new installation compiles
+Spindle's Numba functions (about 30 s, cached on disk).
+
+
+Bits per point
+--------------
+
+Measured on sweeps of every dataset of 123D, every point within 2 cm (Dec. 11, 2026). "123D" is the lidar codec of the
+dataset configuration (LAZ where a dataset keeps its lidar in the original files). The mean is weighted by points.
 
 .. list-table::
    :header-rows: 1
 
-   * - Data
-     - ``LidarModel``
-     - ``spindle_config``
+   * - Dataset
+     - Sweeps
+     - 123D (codec)
      - kedec
-   * - nuScenes-mini, 41 keyframes
-     - 5.5
-     - 4.7 (``nuscenes_hdl32e``)
-     - 12.5
-   * - Argoverse 2, 24 sweeps of 3 validation logs
-     - 9.6
-     - 9.7 (``av2_vlp32c``)
+     - Spindle
+   * - Argoverse 2
+     - 30
+     - 56.1 (ipc_zstd)
+     - 17.6
+     - **14.2**
+   * - CARLA (LEAD)
+     - 30
+     - 15.2 (LAZ)
      - 18.0
+     - **7.6**
+   * - Griffin
+     - 15
+     - 47.9 (LAZ)
+     - 47.6
+     - **12.1**
+   * - KITScenes (7 lidars)
+     - 105
+     - 101.8 (ipc_lz4)
+     - 28.8
+     - **14.8**
+   * - KITTI-360
+     - 36
+     - 17.3 (LAZ)
+     - 15.9
+     - **6.8**
+   * - nuPlan
+     - 9
+     - 35.4 (LAZ)
+     - 24.9
+     - **21.3**
+   * - nuReasoning
+     - 10
+     - 33.0 (LAZ)
+     - 25.0
+     - **21.9**
+   * - nuScenes
+     - 30
+     - 29.3 (LAZ)
+     - 13.7
+     - **5.5**
+   * - ONCE
+     - 30
+     - 29.2 (LAZ)
+     - 6.8
+     - **5.2**
+   * - PandaSet (2 lidars)
+     - 30
+     - 40.1 (LAZ)
+     - 17.7
+     - **15.8**
+   * - PhysicalAI-AV
+     - 10
+     - 43.2 (LAZ)
+     - 8.3
+     - **5.1**
+   * - TruckDrive, Ouster lidars
+     - 15
+     - 200.4 (ipc_lz4)
+     - 14.6
+     - **12.2**
+   * - Waymo (5 lidars)
+     - 30
+     - 47.1 (LAZ)
+     - 43.2
+     - **26.5**
+   * - ZOD (3 lidars)
+     - 20
+     - 50.0 (LAZ)
+     - 16.9
+     - **13.4**
 
-No point was further than 2 cm from its original in either column. The nuScenes configuration is smaller because it
-uses a property of the nuScenes files (missing returns stored at the position of the sensor at their firing). As a
-whole file, the lidar of the Argoverse 2 validation log ``02678d04-cc9f-3148-9f95-1ba66347dff9`` takes 18.8 MB with the
-lidar model (10.5 bits per point), 18.6 MB with ``av2_vlp32c`` and 102.9 MB with ``ipc_zstd``. Encoding takes about
-0.3 s per Argoverse 2 sweep (two lidars) and 0.05 s per nuScenes sweep; the first sweep of a new installation compiles
-Spindle's Numba functions (about 30 s, cached on disk).
+The Spindle column codes every lidar of a dataset with Spindle. With ``lidar_codec_spinning``, the lidars that do not
+spin (four of KITScenes, PandaSet's PandarGT) use kedec instead. NCore (kedec 17.0, Spindle 23.2) and TruckDrive's
+Aeva lidars (not spinning) are better off with kedec, since 123D does not keep their laser index.
 
 
 Converting and transcoding
 --------------------------
 
-.. code-block:: yaml
-
-  log_writer_config:
-    lidar_store_option: "binary"
-    lidar_codec: "spindle"
-    lidar_codec_config:
-      spindle_bound_m: 0.02  # largest position error of every point, in meters
-      spindle_config: ""     # empty: from the LidarModel; or a configuration of spindle-lidar, e.g. "av2_vlp32c"
-
-From the command line:
+The codec configuration ``spindle`` takes the kedec codecs (:doc:`kedec`) and adds Spindle for the spinning lidars:
 
 .. code-block:: bash
 
-  py123d-conversion dataset=av2-sensor dataset.log_writer_config.lidar_store_option=binary \
-    dataset.log_writer_config.lidar_codec=spindle
+  py123d-conversion dataset=av2-sensor codec=spindle
 
-  py123d-transcode source_logs_root=/data/123D/logs target_logs_root=/data/123D_spindle/logs splits=[av2-sensor_val] \
-    log_writer_config.lidar_codec=spindle
+Or set it on its own:
 
-Logs that were converted before the lidar model existed have none in their metadata; transcoding them needs
-``+log_writer_config.lidar_codec_config.spindle_config=av2_vlp32c`` (or a new conversion).
+.. code-block:: bash
 
-``py123d-transcode`` writes the cameras with its own default (AV1, see :doc:`kedec`). The lidar's Arrow file carries
-the schema-metadata key ``codec`` with the codec, the versions of py123d and spindle-lidar, and the ``spindle_*``
-settings.
+  py123d-conversion dataset=pandaset dataset.log_writer_config.lidar_store_option=binary \
+    dataset.log_writer_config.lidar_codec=kedec +dataset.log_writer_config.lidar_codec_spinning=spindle
+
+Logs that were converted without lidar models name their spinning lidars in ``lidar_codecs``:
+
+.. code-block:: bash
+
+  py123d-transcode source_logs_root=/data/123D/logs target_logs_root=/data/123D_spindle/logs splits=[pandaset_train] \
+    'log_writer_config.lidar_codecs={LIDAR_TOP: spindle}'
+
+``py123d-transcode`` writes the cameras with its own default (AV1, see :doc:`kedec`). The settings of Spindle are
+``spindle_bound_m`` (the largest error of every point in meters, 0.02) and ``spindle_dataset`` (the dataset whose
+configurations are used; empty means the dataset of the log). A lidar Arrow file carries the schema-metadata key
+``codec``: the codec, the versions of py123d and spindle-lidar and the ``spindle_*`` settings. A merged file whose
+lidars use different codecs has the codec ``per_lidar``, the codec of every lidar (``lidar_codecs``) and the
+description of every codec (``codecs``).

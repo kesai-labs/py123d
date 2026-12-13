@@ -127,7 +127,8 @@ class TranscodeConfig:
     """Settings of a transcoding run.
 
     :param log_writer_config: The camera and lidar codecs of the new log (``camera_store_option``,
-        ``video_codec_config``, ``lidar_codec``, ``lidar_codec_config``, ``encode_threads``); its other fields are
+        ``video_codec_config``, ``lidar_codec``, ``lidar_codec_spinning``, ``lidar_codecs``, ``lidar_codec_config``,
+        ``encode_threads``); its other fields are
         not used.
     :param camera_threads: Cameras of a log transcoded at the same time (each with its own video encoder).
     :param lidar_threads: Lidar and radar files of a log transcoded at the same time, 0 for all of them. They are
@@ -310,6 +311,8 @@ def transcode_lidar(source_path: Path, target_dir: Path, log_metadata: LogMetada
         ipc_compression=config.ipc_compression,  # type: ignore[arg-type]
         lidar_codec_config=writer_config.lidar_codec_config,
         encode_threads=writer_config.encode_threads,
+        lidar_codec_spinning=writer_config.lidar_codec_spinning,
+        lidar_codecs=writer_config.lidar_codecs,
     )
     rows = 0
     try:

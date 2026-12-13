@@ -322,6 +322,8 @@ class ArrowLogWriter(BaseLogWriter):
                 ipc_compression=self._ipc_compression,
                 ipc_compression_level=self._ipc_compression_level,
                 encode_threads=self._log_writer_config.encode_threads,
+                lidar_codec_spinning=self._log_writer_config.lidar_codec_spinning,
+                lidar_codecs=self._log_writer_config.lidar_codecs,
             )
 
         elif isinstance(modality_metadata, (RadarMergedMetadata, RadarMetadata)):

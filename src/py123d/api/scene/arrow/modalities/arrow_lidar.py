@@ -1,8 +1,9 @@
 import json
 from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
-from typing import Any, Deque, Dict, List, Literal, Optional, Tuple, Union
+from typing import Any, Deque, Dict, List, Literal, Mapping, Optional, Tuple, Union
 
 import numpy as np
 import numpy.typing as npt
@@ -18,6 +19,7 @@ from py123d.api.scene.arrow.modalities.utils import (
 )
 from py123d.api.utils.arrow_metadata_utils import add_metadata_to_arrow_schema
 from py123d.common.io.lidar.path_lidar_io import load_point_cloud_data_from_path
+from py123d.common.io.lidar.per_lidar_codec import encode_point_cloud_per_lidar, lidar_codec_of
 from py123d.common.io.lidar.point_cloud_codec_config import PointCloudCodecConfig
 from py123d.common.io.lidar.point_cloud_codec_registry import (
     CODEC_METADATA_KEY,
@@ -47,11 +49,19 @@ class ArrowLidarWriter(ArrowBaseModalityWriter):
         ipc_compression_level: Optional[int] = None,
         lidar_codec_config: Optional[PointCloudCodecConfig] = None,
         encode_threads: int = 1,
+        lidar_codec_spinning: Optional[str] = None,
+        lidar_codecs: Optional[Mapping[str, str]] = None,
     ) -> None:
         """Initializes the lidar writer.
 
+        :param lidar_codec: The codec of the binary blobs: of every lidar, unless one of the next two settings picks
+            another codec for it (see :func:`~py123d.common.io.lidar.per_lidar_codec.lidar_codec_of`).
         :param encode_threads: Number of threads that encode binary blobs in parallel; the rows are written in
             their original order. 1 encodes in the calling thread.
+        :param lidar_codec_spinning: The codec of the lidars whose lidar model says SPINNING (e.g. "spindle"), or
+            None for ``lidar_codec``.
+        :param lidar_codecs: Codec by lidar (the name of its LidarID, e.g. "LIDAR_TOP", or its lidar name); it
+            comes first.
         """
         assert isinstance(metadata, (LidarMetadata, LidarMergedMetadata)), (
             f"Expected LidarMetadata or LidarMergedMetadata, got {type(metadata)}"
@@ -59,6 +69,8 @@ class ArrowLidarWriter(ArrowBaseModalityWriter):
         assert lidar_store_option in {"path", "binary"}, f"Unsupported lidar store option: {lidar_store_option}"
         if lidar_store_option == "binary":
             assert lidar_codec in point_cloud_codec_names("lidar"), f"Unsupported lidar codec: {lidar_codec}"
+            for codec in [lidar_codec_spinning] + list((lidar_codecs or {}).values()):
+                assert codec is None or codec in point_cloud_codec_names("lidar"), f"Unsupported lidar codec: {codec}"
         assert encode_threads >= 1, f"encode_threads must be >= 1, got {encode_threads}."
 
         self._modality_metadata = metadata
@@ -78,6 +90,21 @@ class ArrowLidarWriter(ArrowBaseModalityWriter):
             for lidar_id, lidar_metadata in lidar_metadatas.items()
             if lidar_metadata.lidar_model is not None
         }
+        # The codec of every lidar. A file whose lidars all use one codec stores blobs of that codec; a merged file
+        # whose lidars use different codecs stores per-lidar blobs (py123d.common.io.lidar.per_lidar_codec).
+        self._codec_of_lidar: Dict[int, str] = {}
+        if lidar_store_option == "binary":
+            assert lidar_codec is not None
+            self._codec_of_lidar = {
+                int(lidar_id.value): lidar_codec_of(lidar_metadata, lidar_codec, lidar_codec_spinning, lidar_codecs)
+                for lidar_id, lidar_metadata in lidar_metadatas.items()
+            }
+            codecs = set(self._codec_of_lidar.values())
+            if len(codecs) == 1:
+                self._lidar_codec = codecs.pop()
+            if "spindle" in self._codec_of_lidar.values() and not self._lidar_codec_config.spindle_dataset:
+                # Spindle picks the shipped configuration of every lidar by the dataset of the log.
+                self._lidar_codec_config = replace(self._lidar_codec_config, spindle_dataset=log_metadata.dataset)
         self._executor: Optional[ThreadPoolExecutor] = None
         self._pending: Deque[Tuple["Future[Optional[bytes]]", Dict[str, Any]]] = deque()
         self._max_pending = 2 * encode_threads
@@ -104,8 +131,21 @@ class ArrowLidarWriter(ArrowBaseModalityWriter):
         if metadata.has_arrival_time:
             schema_list.append(get_arrival_time_field(metadata.modality_key))
         schema = add_metadata_to_arrow_schema(pa.schema(schema_list), metadata)
-        if lidar_store_option == "binary" and get_point_cloud_codec(lidar_codec).version is not None:
-            description = point_cloud_codec_metadata(lidar_codec, self._lidar_codec_config)
+        description: Optional[Dict[str, Any]] = None
+        if lidar_store_option == "binary" and len(set(self._codec_of_lidar.values())) > 1:
+            description = {
+                **point_cloud_codec_metadata("per_lidar", self._lidar_codec_config),
+                "lidar_codecs": {
+                    LidarID(lidar_id).name: codec for lidar_id, codec in sorted(self._codec_of_lidar.items())
+                },
+                "codecs": {
+                    codec: point_cloud_codec_metadata(codec, self._lidar_codec_config)
+                    for codec in sorted(set(self._codec_of_lidar.values()))
+                },
+            }
+        elif lidar_store_option == "binary" and get_point_cloud_codec(self._lidar_codec).version is not None:
+            description = point_cloud_codec_metadata(self._lidar_codec, self._lidar_codec_config)
+        if description is not None:
             schema = schema.with_metadata({**schema.metadata, CODEC_METADATA_KEY: encode_codec_metadata(description)})
         super().__init__(
             file_path=file_path,
@@ -218,6 +258,16 @@ class ArrowLidarWriter(ArrowBaseModalityWriter):
             return None
 
         assert self._lidar_codec is not None, "The binary store option requires a lidar codec."
+        if len(set(self._codec_of_lidar.values())) > 1:
+            return encode_point_cloud_per_lidar(
+                point_cloud_3d,
+                point_cloud_features,
+                self._codec_of_lidar,
+                self._lidar_codec,
+                config=self._lidar_codec_config,
+                sensor_poses=self._sensor_poses,
+                lidar_models=self._lidar_models,
+            )
         return encode_point_cloud(
             self._lidar_codec,
             point_cloud_3d,

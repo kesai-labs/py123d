@@ -62,9 +62,9 @@ class PointCloudCodecConfig:
     # --- Spindle (lidar only, extra "spindle"; see py123d.common.io.lidar.spindle_lidar_io) ---
     # Largest position error of every point, in meters. The intensity keeps its ranks, not its values.
     spindle_bound_m: float = 0.02
-    # Empty: the Spindle configuration of every lidar is built from the LidarModel in its metadata. Or the name of a
-    # configuration shipped with spindle-lidar that was fitted to one dataset, e.g. "av2_vlp32c".
-    spindle_config: str = ""
+    # The dataset whose shipped Spindle configurations are used (by lidar). Empty: the dataset of the log, which the
+    # lidar writer fills in. A lidar without a shipped configuration gets one fitted on its first sweep.
+    spindle_dataset: str = ""
 
     def __post_init__(self) -> None:
         assert self.laz_point_format in {0, 1, 2, 3, 6, 7, 8}, (
