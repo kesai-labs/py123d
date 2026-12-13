@@ -225,6 +225,22 @@ def test_lidar_rows_points_and_times(source_log, transcoded):
     assert decode_codec_metadata(target.schema.metadata[CODEC_METADATA_KEY])["codec"] == "kedec"
 
 
+def test_lidar_codecs_route_the_lidars_of_an_old_log(source_log, tmp_path):
+    """A log without lidar models: lidar_codecs names the codec of a lidar, every other lidar keeps lidar_codec."""
+    from py123d.api.scene.arrow.transcode import transcode_lidar
+    from py123d.common.io.lidar.point_cloud_codec_registry import detect_point_cloud_codec
+
+    config = _config()
+    config.log_writer_config.lidar_codecs = {"LIDAR_TOP": "ipc_zstd"}
+    source = _log_dir(source_log) / "lidar.lidar_top.arrow"
+    rows = transcode_lidar(source, tmp_path, make_log_metadata(), config)
+    target = _table(tmp_path / "lidar.lidar_top.arrow")
+    assert rows == target.num_rows == _table(source).num_rows
+    blobs = target.column("lidar.lidar_top.data").to_pylist()
+    assert all(detect_point_cloud_codec(blob).name.startswith("ipc") for blob in blobs)
+    assert CODEC_METADATA_KEY not in (target.schema.metadata or {})  # IPC has no codec metadata.
+
+
 def test_sync_table(source_log, transcoded):
     source = _table(_log_dir(source_log) / "sync.arrow")
     target = _table(_log_dir(transcoded) / "sync.arrow")

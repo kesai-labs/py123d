@@ -159,7 +159,10 @@ dataset configuration (LAZ where a dataset keeps its lidar in the original files
      - **13.4**
 
 The Spindle column codes every lidar of a dataset with Spindle. With ``lidar_codec_spinning``, the lidars that do not
-spin (four of KITScenes, PandaSet's PandarGT) use kedec instead. NCore (kedec 17.0, Spindle 23.2) and TruckDrive's
+spin (four of KITScenes, PandaSet's PandarGT) use kedec instead. Converted with ``codec=spindle`` (Dec. 13, 40 sweeps of
+one PandaSet log, 15 sweeps of five KITScenes logs): PandaSet 18.1 (Pandar64 14.2 with Spindle, PandarGT 24.4 with
+kedec; kedec alone 20.3), KITScenes 25.0 (top lidar 9.4 and corner lidars 3.6 to 3.9 with Spindle, the four other
+lidars 42.6 to 44.5 with kedec; kedec alone 28.8). NCore (kedec 17.0, Spindle 23.2) and TruckDrive's
 Aeva lidars (not spinning) are better off with kedec, since 123D does not keep their laser index.
 
 
