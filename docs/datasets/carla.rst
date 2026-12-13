@@ -104,7 +104,7 @@ The lidar of the pre-converted logs (lead123d) has these issues:
   sensor model of the lidar (``fix_lidar_metadata``, see :mod:`py123d.parser.lead123d.lead123d_fixes`).
 - A sweep holds two simulator frames: the half turns of LEAD's two lidars (64 lasers each, +10 to -30 degrees) of the
   current frame, then those of the frame before, moved into the current ego frame. The points of the frame before
-  come from where the lidar was 50 ms earlier (up to 0.6 m behind), so a sweep covers every direction twice. No
+  come from where the lidar was 50 ms earlier (up to 1.1 m behind), so a sweep covers every direction twice. No
   feature tells the two frames apart, and the first sweep of a log has only the current frame.
 
 Citation

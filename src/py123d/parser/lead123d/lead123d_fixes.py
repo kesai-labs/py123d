@@ -5,7 +5,7 @@ The logs are written by LEAD, not converted by py123d, and their lidar metadata 
 - The pose. LEAD moves the points from CARLA's vehicle frame into the rear axle (IMU) frame (by the center to IMU
   offset of the Lincoln MKZ, 1.64855 m forward and 0.38579 m down), but writes the mounting position of the CARLA
   lidar unchanged as ``lidar_to_imu_se3``: (0, 0, 2.5) instead of (1.64855, 0, 2.11421). A fit of the lidar position
-  to the points of 6,700 sweeps of 841 logs gives (1.648, 0.001, 2.113).
+  to the points of 6,590 sweeps of 841 logs gives (1.648, 0.001, 2.113).
 - The name: ``"LidarID.LIDAR_TOP"`` (``str()`` of the enum) instead of ``"lidar_top"`` (``serialize()``, as the
   parsers of py123d name a lidar without a name of its own).
 - The sensor model is missing. Each of LEAD's two CARLA lidars has 64 lasers from +10 to -30 degrees, evenly spaced
@@ -14,7 +14,7 @@ The logs are written by LEAD, not converted by py123d, and their lidar metadata 
 
 The points of a sweep are not changed here. Note that a sweep of these logs holds two frames: the half turns of both
 lidars of the current frame, then those of the frame before, moved by LEAD into the current ego frame. The points of
-the frame before therefore come from where the lidar was 50 ms earlier (up to 0.6 m behind it), and a sweep covers
+the frame before therefore come from where the lidar was 50 ms earlier (up to 1.1 m behind it at 22 m/s), and a sweep covers
 every direction twice. The points carry no feature that tells the two frames apart.
 
 Usage::
