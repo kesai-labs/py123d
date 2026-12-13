@@ -19,7 +19,10 @@ _OUSTER_PATH_MARKER = "lidar/ouster/"
 def _load_aeva_joint_bin(
     bin_path: Path, lidar_id: LidarID, lidar_metadata: LidarMetadata
 ) -> Tuple[np.ndarray, Dict[str, np.ndarray]]:
-    """Load an Aeva joint-lidar ``.bin`` (float64, 11 columns per point)."""
+    """Load an Aeva joint-lidar ``.bin`` (float64, 11 columns per point).
+
+    Columns 0 to 2 are x, y, z, column 6 the time and column 7 the sensor (1 to 7), which is kept as the feature SENSOR.
+    """
     raw = np.fromfile(bin_path, dtype=np.float64)
     if raw.size == 0:
         point_count = 0
@@ -47,6 +50,8 @@ def _load_aeva_joint_bin(
     if point_count > 0:
         features[LidarFeature.INTENSITY.serialize()] = np.clip(points[:, 3], 0, 255).astype(np.uint8)
         features[LidarFeature.TIMESTAMPS.serialize()] = points[:, 6].astype(np.int64)
+        # Column 7 of the joint cloud numbers the Aeva sensor of every point (1 to 7).
+        features[LidarFeature.SENSOR.serialize()] = points[:, 7].astype(np.uint8)
     return point_cloud_3d, features
 
 

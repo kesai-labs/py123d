@@ -84,6 +84,11 @@ class LidarFeature(SerialIntEnum):
     """Column (firing) index of the point within its beam, for lidars that report one (e.g. the PhysicalAI
     ``model_element``). Together with :attr:`CHANNEL` it places the point on the sensor's beam-column grid."""
 
+    SENSOR = 9
+    """Index of the physical sensor of the point, for a lidar stream that joins several sensors (e.g. the seven Aevas
+    of TruckDrive, numbered 1 to 7 as in the files). Unlike :attr:`IDS` (a :class:`LidarID`), it numbers the sensors
+    within one stream, so a codec can treat the points of every sensor on their own."""
+
 
 LIDAR_FEATURE_DTYPES: Dict[LidarFeature, Type] = {
     LidarFeature.IDS: np.uint8,
@@ -95,6 +100,7 @@ LIDAR_FEATURE_DTYPES: Dict[LidarFeature, Type] = {
     LidarFeature.SEMANTIC: np.uint8,
     LidarFeature.INSTANCE: np.uint16,
     LidarFeature.COLUMN: np.uint16,
+    LidarFeature.SENSOR: np.uint8,
 }
 
 
