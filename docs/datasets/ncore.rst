@@ -78,7 +78,7 @@ Available Modalities
      - Same 7 f-theta (fisheye) cameras as Physical AI AV, see :class:`~py123d.datatypes.Camera`.
    * - Lidars
      - ✓
-     - 1 top-mounted 360° LiDAR, see :class:`~py123d.datatypes.Lidar`.
+     - 1 top-mounted 360° LiDAR, see :class:`~py123d.datatypes.Lidar`. The beam and column of every ray are kept as channel and column, and the lidar model holds the elevation of every beam from the calibration of the clip.
 
 
 Download

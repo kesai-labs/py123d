@@ -61,6 +61,7 @@ from py123d.parser.ncore.utils.ncore_helper import (
     cuboid_bbox_to_rig_se3_array,
     find_closest_index,
     ftheta_params_to_intrinsics,
+    get_ncore_lidar_model,
 )
 
 if TYPE_CHECKING:
@@ -473,7 +474,7 @@ def _open_clip_context(sequence_manifest_path: Path) -> _ClipContext:
         if tgt == NCORE_RIG_FRAME_ID:
             static_pose_table[src] = PoseSE3.from_transformation_matrix(np.asarray(static_matrix, dtype=np.float64))
 
-    # Intrinsics: FTheta camera models + (unused) lidar model.
+    # Intrinsics: FTheta camera models and the lidar model (row elevations of the roof lidar).
     intr_readers = seq_reader.open_component_readers(IntrinsicsComponent.Reader)
     assert intr_readers, f"No intrinsics component in {sequence_manifest_path}"
     intr_reader = next(iter(intr_readers.values()))
@@ -494,6 +495,7 @@ def _open_clip_context(sequence_manifest_path: Path) -> _ClipContext:
                 lidar_name=NCORE_LIDAR_SENSOR_ID,
                 lidar_id=LidarID.LIDAR_TOP,
                 lidar_to_imu_se3=lidar_to_rig,
+                lidar_model=get_ncore_lidar_model(intr_reader),
             ),
         }
     )
