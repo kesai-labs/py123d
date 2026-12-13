@@ -97,7 +97,15 @@ Dataset Specific
 Dataset Issues
 ~~~~~~~~~~~~~~
 
-n/a
+The lidar of the pre-converted logs (lead123d) has these issues:
+
+- The lidar metadata gives the CARLA mounting position (0, 0, 2.5) as ``lidar_to_imu_se3``, but LEAD moves the points
+  into the rear axle frame. The points come from (1.649, 0, 2.114). The downloader corrects the pose, the name and the
+  sensor model of the lidar (``fix_lidar_metadata``, see :mod:`py123d.parser.lead123d.lead123d_fixes`).
+- A sweep holds two simulator frames: the half turns of LEAD's two lidars (64 lasers each, +10 to -30 degrees) of the
+  current frame, then those of the frame before, moved into the current ego frame. The points of the frame before
+  come from where the lidar was 50 ms earlier (up to 1.1 m behind), so a sweep covers every direction twice. No
+  feature tells the two frames apart, and the first sweep of a log has only the current frame.
 
 Citation
 ~~~~~~~~
