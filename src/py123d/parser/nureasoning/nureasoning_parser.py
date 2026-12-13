@@ -49,6 +49,7 @@ from py123d.parser.nureasoning.utils.nureasoning_constants import (
     NUREASONING_DEFAULT_EGO_DIMENSIONS,
     NUREASONING_DETECTION_NAME_DICT,
     NUREASONING_LIDAR_DICT,
+    NUREASONING_LIDAR_MODELS,
     NUREASONING_LIDAR_SWEEP_DURATION_US,
     NUREASONING_REAR_AXLE_HEIGHT,
     NUREASONING_SPLIT_SOURCES,
@@ -671,6 +672,7 @@ def _get_nureasoning_lidar_merged_metadata() -> LidarMergedMetadata:
             lidar_name=lidar_id.serialize(),
             lidar_id=lidar_id,
             lidar_to_imu_se3=PoseSE3.identity(),
+            lidar_model=NUREASONING_LIDAR_MODELS[lidar_id],
         )
         for lidar_id in NUREASONING_LIDAR_DICT.values()
     }

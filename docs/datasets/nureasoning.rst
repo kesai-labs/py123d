@@ -87,9 +87,10 @@ Available Modalities
       A single merged :class:`~py123d.datatypes.Lidar` point cloud fusing five sensors
       (top, front, side-left, side-right, back). Only some clips include lidar, and none
       of the test split.
-      Point clouds are LZF-compressed PCD files. Their ``intensity``, ``ring`` and
-      ``lidar_info`` (source sensor) channels are converted. The ``azimuth``, ``range``,
-      ``is_second_return`` and ``lidar_confidence`` channels are not.
+      Point clouds are LZF-compressed PCD files. Their ``intensity``, ``ring``,
+      ``lidar_info`` (source sensor), ``range`` (top lidar only, NaN for the others) and
+      ``is_second_return`` channels are converted. The ``azimuth`` and ``lidar_confidence``
+      channels are not. All five lidars spin and have 128 rings; their models are not published.
    * - Reasoning
      - (✓)
      - Human-verified spatial, decision, and counterfactual reasoning annotations, stored
