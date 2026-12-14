@@ -167,7 +167,8 @@ def apply_color_correction(image: npt.NDArray[np.uint8], correction: ColorCorrec
         linear = cv2.transform(cv2.LUT(rows, input_table), ccm)
         np.maximum(linear, 0.0, out=linear)
 
-        peak = rows.max(axis=2)
+        # Not rows.max(axis=2), which is several times slower.
+        peak = np.maximum(np.maximum(rows[..., 0], rows[..., 1]), rows[..., 2])
         clipping = peak > _CLIP_FADE_START
         if clipping.any():
             fade = (peak[clipping].astype(np.float32) - _CLIP_FADE_START) / (_CLIP_FADE_END - _CLIP_FADE_START)
