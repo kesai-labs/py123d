@@ -1,3 +1,4 @@
+import importlib
 from pathlib import Path
 from typing import Dict, Optional, Tuple
 
@@ -6,13 +7,17 @@ import numpy as np
 from py123d.common.utils.dependencies import check_dependencies
 from py123d.datatypes import CameraID, LidarFeature
 from py123d.parser.wod.utils.wod_constants import WOD_PERCEPTION_CAMERA_IDS, WOD_PERCEPTION_LIDAR_IDS
-from py123d.parser.wod.waymo_open_dataset.utils.frame_utils import parse_range_image_and_camera_projection
 
 check_dependencies(modules=["tensorflow"], optional_name="waymo")
 import tensorflow as tf
 
+# The Waymo protos must be loaded in the order of their dependencies before dataset_pb2 (as the parser does), so that
+# this module can also be imported first, e.g. when a log stored as paths is read in a new process.
+for _proto in ("vector_pb2", "keypoint_pb2", "label_pb2", "map_pb2"):
+    importlib.import_module(f"py123d.parser.wod.waymo_open_dataset.protos.{_proto}")
 from py123d.parser.wod.waymo_open_dataset.protos import dataset_pb2
 from py123d.parser.wod.waymo_open_dataset.utils import frame_utils
+from py123d.parser.wod.waymo_open_dataset.utils.frame_utils import parse_range_image_and_camera_projection
 
 
 def _get_frame_at_iteration(filepath: Path, iteration: int) -> Optional[dataset_pb2.Frame]:

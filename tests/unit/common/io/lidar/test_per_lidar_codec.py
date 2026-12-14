@@ -479,12 +479,6 @@ def test_writer_of_a_merged_file_with_a_lidar_without_points(tmp_path: Path):
     np.testing.assert_array_equal(by_lidar[TOP].point_cloud_3d, xyz[top])
 
 
-@pytest.mark.xfail(
-    reason="kedec drops points that are not finite, so the decoder of the per-lidar blob raises ValueError: the "
-    "sweep is written, but cannot be read",
-    raises=ValueError,
-    strict=True,
-)
 def test_kedec_part_with_a_point_that_is_not_finite():
     """kedec does not store points that are not finite (a plain kedec blob decodes without them). In a per-lidar blob
     the decoded sweep should still have every row."""
