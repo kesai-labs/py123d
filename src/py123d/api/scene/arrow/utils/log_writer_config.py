@@ -32,7 +32,7 @@ class LogWriterConfig:
     # another (py123d.common.io.lidar.per_lidar_codec.lidar_codec_of).
     lidar_codec: Optional[str] = None
     # The codec of the lidars whose lidar model (LidarMetadata.lidar_model) says SPINNING, e.g. "spindle". None: the
-    # codec above. A lidar without a lidar model, or one that does not spin, uses the codec above.
+    # codec above. A lidar without a lidar model, or one that does not spin, uses the next setting.
     lidar_codec_spinning: Optional[str] = None
     # The codec of the other lidars (no lidar model, or one that does not spin): a codec, or "smallest", which codes
     # every sweep of such a lidar with lidar_codec and with lidar_codec_spinning and keeps the smaller blob. None: the
@@ -79,7 +79,9 @@ class LogWriterConfig:
         }, f"Invalid Lidar store option, got {self.lidar_store_option}."
 
         # Hydra passes mappings as DictConfig.
-        self.lidar_codecs = {str(key): str(value) for key, value in (self.lidar_codecs or {}).items()}
+        self.lidar_codecs = {
+            str(key): str(value) for key, value in (self.lidar_codecs or {}).items() if value is not None
+        }
         if self.lidar_store_option == "binary":
             assert self.lidar_codec in point_cloud_codec_names("lidar"), f"Invalid Lidar codec, got {self.lidar_codec}."
             routed = [self.lidar_codec_spinning, self.lidar_codec_nonspinning] + list(self.lidar_codecs.values())

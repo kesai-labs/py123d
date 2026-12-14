@@ -105,6 +105,9 @@ def test_lidar_codec_of():
     assert lidar_codec_of(raster, "kedec", "spindle", None, "smallest") == "smallest"
     assert lidar_codec_of(unknown, "kedec", "spindle", None, "smallest") == "smallest"  # No lidar model either.
     assert lidar_codec_of(spinning, "kedec", "spindle", None, "smallest") == "spindle"
+    # A spinning lidar without a codec for spinning lidars uses the default codec, not the one of the other lidars.
+    assert lidar_codec_of(spinning, "laz", None, None, "draco") == "laz"
+    assert lidar_codec_of(raster, "laz", None, None, "draco") == "draco"
 
 
 def test_registry_reads_but_never_picks_the_per_lidar_blob():
@@ -143,6 +146,22 @@ def test_kedec_part_keeps_its_rows():
     rows = decoded_features["row"][~top].astype(np.int64)
     np.testing.assert_array_equal(np.sort(rows), np.flatnonzero(~top))
     assert np.linalg.norm(decoded[~top].astype(np.float64) - xyz[rows], axis=1).max() <= 0.02 + 1e-6
+
+
+def test_rows_that_are_not_finite_are_kept():
+    """kedec drops points that are not finite. In a per-lidar blob such rows go to an extra lossless part, so the blob
+    still decodes, with every row."""
+    xyz, features = mixed_sweep()
+    nan_rows = np.flatnonzero(features[IDS] == TOP)[[3, 400, 1500]]
+    xyz[nan_rows] = np.nan
+    blob = encode_point_cloud_per_lidar(xyz, features, {TOP: "kedec", FRONT: "laz"}, "kedec", sensor_poses=POSES)
+    decoded, decoded_features = decode_point_cloud(blob)
+    assert len(decoded) == len(xyz)
+    np.testing.assert_array_equal(decoded_features[IDS], features[IDS])
+    # The rows that are not finite come back at their places, with their features.
+    assert np.isnan(decoded[nan_rows]).all()
+    np.testing.assert_array_equal(decoded_features["row"][nan_rows], features["row"][nan_rows])
+    np.testing.assert_array_equal(np.sort(decoded_features["row"]), features["row"])
 
 
 def test_one_codec_gives_the_plain_blob():

@@ -35,6 +35,8 @@ PER_LIDAR_VERSION = 1
 IDS_FEATURE = LidarFeature.IDS.serialize()
 # The codec of a lidar that is coded with every candidate codec, keeping the smallest blob of every sweep.
 SMALLEST = "smallest"
+# The codec of the rows with a non-finite position in a per-lidar blob (lossless, keeps every row).
+NONFINITE_CODEC = "ipc_zstd"
 
 PointCloud = Tuple[npt.NDArray[np.float32], Optional[Dict[str, npt.NDArray]]]
 
@@ -58,8 +60,9 @@ def lidar_codec_of(
     """The codec of one lidar.
 
     In this order: the codec named for the lidar in ``lidar_codecs`` (by the name of its :class:`LidarID`, e.g.
-    ``"LIDAR_TOP"``, or by its lidar name), else ``lidar_codec_spinning`` if its lidar model says SPINNING, else
-    ``lidar_codec_nonspinning`` (a lidar without a lidar model, or with another scan pattern), else ``lidar_codec``.
+    ``"LIDAR_TOP"``, or by its lidar name). A lidar whose lidar model says SPINNING uses ``lidar_codec_spinning``, or
+    ``lidar_codec`` if that is None. Any other lidar (no lidar model, or another scan pattern) uses
+    ``lidar_codec_nonspinning``, or ``lidar_codec`` if that is None.
 
     :param lidar_metadata: The metadata of the lidar.
     :param lidar_codec: The default codec.
@@ -72,8 +75,8 @@ def lidar_codec_of(
     for key in (lidar_metadata.lidar_id.name, lidar_metadata.lidar_name):
         if lidar_codecs and key in lidar_codecs:
             return lidar_codecs[key]
-    if lidar_codec_spinning and is_spinning(lidar_metadata.lidar_model):
-        return lidar_codec_spinning
+    if is_spinning(lidar_metadata.lidar_model):
+        return lidar_codec_spinning or lidar_codec
     if lidar_codec_nonspinning:
         return lidar_codec_nonspinning
     return lidar_codec
@@ -158,6 +161,16 @@ def encode_point_cloud_per_lidar(
     lookup_ids = np.array(present, dtype=np.int64)
     lookup_parts = np.array([part_of_lidar[lidar_id] for lidar_id in present], dtype=np.int32)
     part_of_row = lookup_parts[np.searchsorted(lookup_ids, ids.astype(np.int64))]
+
+    # Some codecs (kedec) drop points that are not finite, so such a part would not decode to its own rows. The rows
+    # with a non-finite position go to an extra lossless part, except from parts of Spindle, which keeps them.
+    finite = np.isfinite(np.asarray(point_cloud_3d, dtype=np.float64)).all(axis=1)
+    if not finite.all():
+        keeps_rows = np.array([codec == "spindle" for codec, _ in units])
+        moved = ~finite & ~keeps_rows[part_of_row]
+        if moved.any():
+            units.append((NONFINITE_CODEC, sorted({int(value) for value in ids[moved]})))
+            part_of_row[moved] = len(units) - 1
 
     parts: List[Dict[str, Any]] = []
     for index, (codec, lidars) in enumerate(units):
