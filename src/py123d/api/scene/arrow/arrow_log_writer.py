@@ -35,7 +35,12 @@ from py123d.api.scene.arrow.utils.scene_builder_utils import (
     infer_iteration_duration_from_timestamps_us,
 )
 from py123d.api.scene.base_log_writer import BaseLogWriter
-from py123d.api.utils.arrow_metadata_utils import _NON_MODALITY_FILES, add_metadata_to_arrow_schema
+from py123d.api.utils.arrow_metadata_utils import (
+    _NON_MODALITY_FILES,
+    add_metadata_to_arrow_schema,
+    get_metadata_from_arrow_schema,
+    resolve_metadata_class,
+)
 from py123d.api.utils.cache_source_utils import build_cache_source_info
 from py123d.common.frame_selection import match_frames
 from py123d.common.utils.memory_utils import release_freed_memory
@@ -55,7 +60,7 @@ from py123d.datatypes.sensors.barometer import BarometerMetadata
 from py123d.datatypes.sensors.base_camera import BaseCameraMetadata, CameraChannelType
 from py123d.datatypes.sensors.gnss import GnssMetadata
 from py123d.datatypes.sensors.imu import ImuMetadata
-from py123d.datatypes.sensors.lidar import LidarMergedMetadata, LidarMetadata
+from py123d.datatypes.sensors.lidar import LidarMergedMetadata, LidarMetadata, LidarPointsPosedAt
 from py123d.datatypes.sensors.magnetometer import MagnetometerMetadata
 from py123d.datatypes.sensors.radar import RadarMergedMetadata, RadarMetadata
 from py123d.datatypes.vehicle_state.ego_state_metadata import EgoStateSE3Metadata
@@ -82,6 +87,15 @@ def nearest_sync_rows(modality_ts: np.ndarray, sync_ts: np.ndarray) -> np.ndarra
         return match_frames(modality_ts, sync_ts, np.iinfo(np.int64).max)
     half_period = int(np.median(np.diff(sync_ts))) // 2
     return match_frames(modality_ts, sync_ts, half_period)
+
+
+def _is_lidar_posed_at_sweep_end(modality_key: str, schema: pa.Schema) -> bool:
+    """Whether the table holds sweeps whose points are all in the ego pose at the sweep's end, by its metadata."""
+    if get_modality_type_from_key(modality_key) is not ModalityType.LIDAR:
+        return False
+    metadata = get_metadata_from_arrow_schema(schema, resolve_metadata_class(modality_key))
+    lidars = list(metadata.values()) if isinstance(metadata, LidarMergedMetadata) else [metadata]
+    return len(lidars) > 0 and all(lidar.points_posed_at is LidarPointsPosedAt.SWEEP_END for lidar in lidars)
 
 
 def _get_uuid_arrow_type() -> pa.DataType:
@@ -694,8 +708,9 @@ class ArrowLogWriter(BaseLogWriter):
 
         Lidars have two timestamp columns (``timestamp_us`` and ``end_timestamp_us``).
         Which one to use is determined by the :attr:`SyncConfig.reference_column` when
-        the lidar is the reference modality. For non-reference lidar addons, the first
-        ``*timestamp_us`` column is used.
+        the lidar is the reference modality. For non-reference lidar addons, the end is used
+        where the points are in the pose at the end of their sweep (``SWEEP_END``, whose boxes
+        and ego state carry that time too), otherwise the first ``*timestamp_us`` column.
 
         When ``target_iteration_stride`` or ``target_iteration_duration_s`` is set in
         :class:`SyncConfig`, the sync table is thinned by keeping only every *stride*-th
@@ -725,6 +740,8 @@ class ArrowLogWriter(BaseLogWriter):
             ts_col_name: Optional[str] = None
             if modality_key == ref_modality_key:
                 ts_col_name = f"{modality_key}.{ref_timestamp_field}"
+            elif _is_lidar_posed_at_sweep_end(modality_key, table.schema):
+                ts_col_name = f"{modality_key}.end_timestamp_us"
             else:
                 for col_name in table.column_names:
                     if col_name.endswith(".timestamp_us"):

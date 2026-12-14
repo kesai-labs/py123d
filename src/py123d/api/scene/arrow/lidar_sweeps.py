@@ -2,7 +2,7 @@
 (rig) frame, with each point's LiDAR, and the sweep that each box row belongs to.
 
 How a log stores a sweep differs by dataset. Some store all points of a sweep at the pose of the ego state on its sync
-row (PandaSet, WOD, KITTI-360, ZOD), some at the pose at the sweep's start (AV2, nuPlan) or end (nuScenes), others each
+row (PandaSet, WOD, KITTI-360, ZOD), some at the pose at the sweep's start (AV2) or end (nuScenes, nuPlan), others each
 point at its own capture time (PAI-AV in both releases). :class:`~py123d.datatypes.sensors.lidar.LidarMetadata` states it
 (``points_posed_at``), with the sensor's nominal sweep period and whether its extrinsic is known. Logs written before
 these fields state none of them; for those the facts are taken from the dataset's name (the ``*_BY_DATASET`` tables
@@ -26,23 +26,24 @@ from py123d.api.scene.arrow.modalities.sync_utils import get_modality_table, get
 from py123d.datatypes import ModalityType, get_modality_key
 from py123d.datatypes.sensors.lidar import LidarID, LidarMergedMetadata, LidarMetadata, LidarPointsPosedAt
 from py123d.datatypes.vehicle_state.ego_state_metadata import EgoStateSE3Metadata
-from py123d.parser.nuplan.utils.nuplan_constants import NUPLAN_EGO_STATE_SE3_METADATA
+from py123d.parser.nuplan.utils.nuplan_constants import NUPLAN_EGO_STATE_SE3_METADATA, NUPLAN_LIDAR_SWEEP_DURATION_US
 from py123d.parser.zod.utils.zod_constants import ZOD_LIDAR_SWEEP_PERIOD_US
 
 #: ``LidarMetadata.points_posed_at`` of the logs written before it, by dataset. Checked on converted logs of each
 #: (8 Dec 2026): the ego state on a sweep's sync row lies at the time whose pose the points are in (0.0 ms off on WOD
-#: and KITTI-360, 0.2 ms on PandaSet); PAI-AV's points carry their own times. AV2 and nuScenes give a sweep in the ego
-#: pose of its time stamp, which is its start on AV2 and its end on nuScenes; logs converted asynchronously have an ego
-#: state there (0.0 ms off) but may hold another one, or none, on the sweep's sync row. On nuPlan the ego state on
-#: a sweep's sync row (the ego pose its lidar_pc row names) lies up to 5.5 ms from the sweep's start, and the points
-#: follow the pose at the start: registering consecutive sweeps placed with the poses at their starts leaves no
-#: residual that follows the ego states' offsets (slope 0.001 +- 0.008, 0: start, 1: ego state; 193 pairs, 9 logs).
-#: That does not show an offset common to all sweeps. Sweeps at different speeds and while turning do: nuPlan's points
-#: lie 29 ms (21..36, 56 logs) and 19 ms (12..31, 40 logs) after the start, which is not corrected here (14 Dec 2026).
+#: and KITTI-360, 0.2 ms on PandaSet); PAI-AV's points carry their own times. AV2, nuScenes and nuPlan give a sweep in
+#: the ego pose of its time stamp, which is its start on AV2 and its end on nuScenes and nuPlan (how that was measured:
+#: ``nuplan_sweep_times``). AV2 and nuScenes logs converted asynchronously have an ego state there (0.0 ms off) but may
+#: hold another one, or none, on the sweep's sync row. On nuPlan the ego state on a sweep's sync row (the ego pose its
+#: lidar_pc row names) lies up to 5.5 ms from the time stamp, and the points follow the pose at the time stamp:
+#: registering consecutive sweeps placed so leaves no residual that follows the ego states' offsets (slope 0.001 +-
+#: 0.008, 0: time stamp, 1: ego state; 193 pairs, 9 logs), and parked cars lie in their boxes as they do at rest
+#: (0.1 ms off, -2.5..5.7, 26 logs). nuPlan's sweeps and images do lie later than its ego poses say, by 20 ms for the
+#: LiDAR's orientation (19..22, 56 logs). That is not corrected: the boxes share it.
 POINTS_POSED_AT_BY_DATASET: Dict[str, LidarPointsPosedAt] = {
     "av2-sensor": LidarPointsPosedAt.SWEEP_START,
     "kitti360": LidarPointsPosedAt.SYNC_EGO_STATE,
-    "nuplan": LidarPointsPosedAt.SWEEP_START,
+    "nuplan": LidarPointsPosedAt.SWEEP_END,
     "nuscenes": LidarPointsPosedAt.SWEEP_END,
     "pandaset": LidarPointsPosedAt.SYNC_EGO_STATE,
     "wod-perception": LidarPointsPosedAt.SYNC_EGO_STATE,
@@ -51,6 +52,9 @@ POINTS_POSED_AT_BY_DATASET: Dict[str, LidarPointsPosedAt] = {
     "ncore": LidarPointsPosedAt.POINT_TIME,
     "physical-ai-av": LidarPointsPosedAt.POINT_TIME,
 }
+#: by how much logs state the start and end of their sweeps too late, by dataset. nuPlan logs hold the sweep's end as its
+#: start unless they state ``SWEEP_END``, as they do since the parser was corrected.
+SWEEP_TIMES_TOO_LATE_US_BY_DATASET: Dict[str, int] = {"nuplan": NUPLAN_LIDAR_SWEEP_DURATION_US}
 #: ``LidarMetadata.sweep_period_us`` of the logs written before it, by dataset
 SWEEP_PERIOD_US_BY_DATASET: Dict[str, int] = {"zod": ZOD_LIDAR_SWEEP_PERIOD_US}
 #: the LiDARs whose extrinsics are stand-ins (``LidarMetadata.extrinsic_is_known`` False) in logs written before it, by
@@ -134,7 +138,8 @@ def read_lidar_sweep(
         index=index, table=_table(log_dir, key), metadata=metadata, dataset=scene.dataset, log_dir=log_dir
     )
     assert lidar is not None, f"{log_dir}: no sweep in row {index} of {key}"
-    start_us, end_us = lidar.timestamp_start.time_us, lidar.timestamp_end.time_us
+    late_us = _sweep_times_too_late_us(lidar.lidar_metadatas, scene.dataset)
+    start_us, end_us = lidar.timestamp_start.time_us - late_us, lidar.timestamp_end.time_us - late_us
 
     stored = np.asarray(lidar.xyz, np.float64)
     keep = slice(None) if ego_box is None else ~np.all((stored >= ego_box[0]) & (stored <= ego_box[1]), axis=1)
@@ -194,12 +199,15 @@ def box_detection_sweeps(
     box_table, lidar_table = _table(log_dir, box_key), _table(log_dir, lidar_key)
 
     scene = ArrowSceneAPI(log_dir)
-    stated = {m.points_posed_at for m in _lidar_metadatas(scene, lidar_id).values()}
+    metadatas = _lidar_metadatas(scene, lidar_id)
+    late_us = _sweep_times_too_late_us(metadatas, scene.dataset)
+    stated = {None if late_us else m.points_posed_at for m in metadatas.values()}
     facts = {POINTS_POSED_AT_BY_DATASET.get(scene.dataset) if fact is None else fact for fact in stated}
     if facts in ({LidarPointsPosedAt.SWEEP_START}, {LidarPointsPosedAt.SWEEP_END}):
         column = "timestamp_us" if facts == {LidarPointsPosedAt.SWEEP_START} else "end_timestamp_us"
         box_times_us = box_table[f"{box_key}.timestamp_us"].to_numpy()
-        return _nearest_rows(lidar_table[f"{lidar_key}.{column}"].to_numpy(), box_times_us, BOX_TIME_TOLERANCE_US)
+        sweep_times_us = lidar_table[f"{lidar_key}.{column}"].to_numpy() - late_us
+        return _nearest_rows(sweep_times_us, box_times_us, BOX_TIME_TOLERANCE_US)
 
     sweeps = np.full(box_table.num_rows, -1, np.int64)
     boxes, lidars = _sync_pairs(log_dir, box_key, lidar_key)
@@ -260,8 +268,9 @@ def _lidar_metadatas(scene: ArrowSceneAPI, lidar_id: Union[LidarID, str]) -> Dic
 def _points_posed_at(metadatas: Dict[LidarID, LidarMetadata], dataset: str) -> Dict[LidarID, LidarPointsPosedAt]:
     """Per LiDAR: the moment whose pose its points are stored in, from its metadata or else from the dataset."""
     facts = {}
+    late = _sweep_times_too_late_us(metadatas, dataset) > 0
     for lidar_id, metadata in metadatas.items():
-        fact = metadata.points_posed_at
+        fact = None if late else metadata.points_posed_at
         if fact is None:
             if dataset not in POINTS_POSED_AT_BY_DATASET:
                 raise ValueError(
@@ -272,6 +281,14 @@ def _points_posed_at(metadatas: Dict[LidarID, LidarMetadata], dataset: str) -> D
             fact = POINTS_POSED_AT_BY_DATASET[dataset]
         facts[lidar_id] = fact
     return facts
+
+
+def _sweep_times_too_late_us(metadatas: Dict[LidarID, LidarMetadata], dataset: str) -> int:
+    """By how much the log states the start and end of its sweeps too late (``SWEEP_TIMES_TOO_LATE_US_BY_DATASET``). What
+    such a log states about ``points_posed_at``, if anything, goes by the wrong times and does not count either."""
+    if any(m.points_posed_at not in (None, LidarPointsPosedAt.SWEEP_START) for m in metadatas.values()):
+        return 0
+    return SWEEP_TIMES_TOO_LATE_US_BY_DATASET.get(dataset, 0)
 
 
 def _point_lidar_ids(

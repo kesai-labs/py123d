@@ -277,13 +277,13 @@ again: the reader then goes by the name of the dataset.
    * - nuScenes
      - ``SWEEP_END``
      - Yes
-     - As for AV2.
+     - Right, except for logs converted with ``async_conversion=true`` before the log stated ``points_posed_at``, where
+       the iteration can hold the next sweep.
    * - nuPlan
-     - ``SWEEP_START``
+     - ``SWEEP_END``
      - Yes
-     - Off by up to 5.5 ms of ego motion (about 5 cm at 10 m/s), which ``read_lidar_sweep`` corrects. Measured on
-       converted logs, the points also lie 20 to 30 ms later than the start of the sweep (about 0.25 m at 10 m/s).
-       ``read_lidar_sweep`` **does not correct this**.
+     - Off by up to 5.5 ms of ego motion (about 5 cm at 10 m/s), which ``read_lidar_sweep`` corrects. See also
+       :ref:`nuplan-sweep-times`.
    * - WOD-Perception
      - ``SYNC_EGO_STATE``
      - Yes
@@ -307,3 +307,18 @@ again: the reader then goes by the name of the dataset.
      - Off by up to a whole sweep (100 ms) of ego motion (about 1 m at 10 m/s). ``read_lidar_sweep`` corrects this.
 
 For the other datasets the moment is not stated yet. ``read_lidar_sweep`` raises an error for them rather than guess.
+
+.. _nuplan-sweep-times:
+
+nuPlan Sweep Times
+^^^^^^^^^^^^^^^^^^
+
+The time stamp of a nuPlan sweep is its **end**, as in nuScenes. Logs converted before ``points_posed_at`` existed hold
+it as the start of the sweep (``Lidar.timestamp``), and an end 50 ms after it. ``read_lidar_sweep`` corrects the times
+of these logs, so they do not need to be converted again. ``SceneAPI.get_lidar_at_iteration`` returns the times as the
+log stores them.
+
+Measured on converted logs, nuPlan's sweeps and images also lie later than its ego poses say: the orientation of the
+lidar by 20 ms, its position by 40 to 55 ms. The likely cause is that the ego poses are stamped late. 123D **does not
+correct this**. nuPlan's bounding boxes are placed with the same poses as the points, so points and boxes agree; both
+are off against the map by a few tens of centimetres at 10 m/s.
