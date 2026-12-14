@@ -44,6 +44,7 @@ def test_av2(tmp_path):
 
 
 def test_nuscenes():
+    pytest.importorskip("nuscenes")
     extraction = pytest.importorskip("py123d.parser.nuscenes.utils.nuscenes_extraction")
     tables = {
         ("sample", "first"): {"data": {"LIDAR_TOP": "sweep"}},
@@ -66,6 +67,7 @@ def _nuplan_models() -> dict:
 
 
 def test_nuplan(tmp_path):
+    pytest.importorskip("nuplan")
     parser = pytest.importorskip("py123d.parser.nuplan.nuplan_parser")
     (tmp_path / "log_001" / "MergedPointCloud").mkdir(parents=True)
     assert _models(parser._get_nuplan_lidar_merged_metadata(tmp_path, "log_001")) == _nuplan_models()
@@ -73,6 +75,7 @@ def test_nuplan(tmp_path):
 
 
 def test_nuplan_tar():
+    pytest.importorskip("nuplan")
     parser = pytest.importorskip("py123d.parser.nuplan.nuplan_tar_parser")
     metadata = parser.NuplanTarLogParser._get_lidar_merged_metadata(None, {"MergedPointCloud", "CAM_F0"})
     assert _models(metadata) == _nuplan_models()
