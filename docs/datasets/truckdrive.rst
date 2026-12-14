@@ -34,12 +34,27 @@ refer to the official TruckDrive repository:
       -
     * - :octicon:`download` Download
       - `Hugging Face <https://huggingface.co/datasets/Torc-Robotics/TruckDrive>`_ (gated)
+    * - :octicon:`globe` Website
+      - `torc-ai.github.io/TruckDrive <https://torc-ai.github.io/TruckDrive/>`_
     * - :octicon:`mark-github` Code
-      - ``py123d.parser.truckdrive`` (parser/downloader integration in this repository)
+      - `torc-ai/TruckDrive <https://github.com/torc-ai/TruckDrive>`_
     * - :octicon:`law` License
       - Please refer to the dataset's official license terms.
     * - :octicon:`database` Available splits
       - ``truckdrive_train``, ``truckdrive_val``, ``truckdrive_test``
+
+
+Sensor Overview
+~~~~~~~~~~~~~~~
+
+The following timeplot illustrates the temporal alignment and recording frequency of the available sensors
+(``scene_21_1``, 15-camera rig):
+
+.. figure:: /_static/timeplots/sensor_overview_truckdrive.svg
+   :width: 100%
+   :align: center
+
+   Sensor recording timeline.
 
 
 Available Modalities
@@ -60,16 +75,48 @@ Available Modalities
      - Per-log map objects parsed from lane-line and lane-segment annotations (including lane topology). See :class:`~py123d.datatypes.Lane` and :class:`~py123d.datatypes.RoadLine`.
    * - Bounding Boxes
      - ✓
-     - 3D box detections with TruckDrive label mapping for train/val scenes. See :class:`~py123d.datatypes.BoxDetectionsSE3`.
+     - 3D box detections with TruckDrive label mapping for train/val scenes. See :class:`~py123d.parser.registry.TruckDriveBoxDetectionLabel` and :class:`~py123d.datatypes.BoxDetectionsSE3`.
    * - Traffic Lights
      - X
      - Not currently exposed as a dedicated detection modality.
    * - Cameras
      - ✓
-     - Multi-camera rig (Leopard cameras) with calibrated pinhole intrinsics/extrinsics. See :class:`~py123d.datatypes.Camera`.
+     -
+      Includes up to 15 undistorted Leopard pinhole cameras (8, 11, or 15 depending on the scene) at 5-10 Hz (5 Hz on the 15-camera rig, 10 Hz on the 11-camera rig), see :class:`~py123d.datatypes.Camera`:
+
+      - :class:`~py123d.datatypes.CameraID.PCAM_F0` (forward center, medium)
+      - :class:`~py123d.datatypes.CameraID.PCAM_L0` (forward left, medium)
+      - :class:`~py123d.datatypes.CameraID.FTCAM_TELE_F0` (forward left, narrow)
+      - :class:`~py123d.datatypes.CameraID.PCAM_L1` (forward left, wide)
+      - :class:`~py123d.datatypes.CameraID.PCAM_R0` (forward right, medium)
+      - :class:`~py123d.datatypes.CameraID.FTCAM_TELE_B0` (forward right, narrow)
+      - :class:`~py123d.datatypes.CameraID.PCAM_R2` (forward right, wide)
+      - :class:`~py123d.datatypes.CameraID.PCAM_L2` (rearward left bottom, medium)
+      - :class:`~py123d.datatypes.CameraID.FTCAM_L0` (rearward left top, medium)
+      - :class:`~py123d.datatypes.CameraID.PCAM_B0` (rearward right bottom, medium)
+      - :class:`~py123d.datatypes.CameraID.FTCAM_R0` (rearward right top, medium)
+      - :class:`~py123d.datatypes.CameraID.FTCAM_L1` (sideward left front, wide)
+      - :class:`~py123d.datatypes.CameraID.FTCAM_L2` (sideward left back, wide)
+      - :class:`~py123d.datatypes.CameraID.FTCAM_R1` (sideward right front, wide)
+      - :class:`~py123d.datatypes.CameraID.FTCAM_R2` (sideward right back, wide)
+
    * - Lidars
      - ✓
-     - One merged AEVA stream plus three Ouster lidars. See :class:`~py123d.datatypes.Lidar`.
+     -
+      Includes 10 lidars stored as 4 streams at 10 Hz, see :class:`~py123d.datatypes.Lidar`:
+
+      - :class:`~py123d.datatypes.LidarID.LIDAR_AEVAS_JOINED` (7 AEVA FMCW lidars, provided by the dataset as one joint point cloud)
+      - :class:`~py123d.datatypes.LidarID.LIDAR_FRONT` (Ouster, forward center)
+      - :class:`~py123d.datatypes.LidarID.LIDAR_SIDE_LEFT` (Ouster, sideward left)
+      - :class:`~py123d.datatypes.LidarID.LIDAR_SIDE_RIGHT` (Ouster, sideward right)
+
+
+.. dropdown:: Dataset Specific
+
+  .. autoclass:: py123d.parser.registry.TruckDriveBoxDetectionLabel
+    :members:
+    :no-index:
+    :no-inherited-members:
 
 
 Download
@@ -140,5 +187,13 @@ Dataset Issues
 Citation
 ~~~~~~~~
 
-If you use TruckDrive, please cite the original dataset publication and follow the official citation instructions
-from the dataset maintainers.
+If you use this dataset in your research, please cite:
+
+.. code-block:: bibtex
+
+  @inproceedings{ghilotti2026truckdrive,
+    author    = {Ghilotti, Filippo and Palladin, Edoardo and Brucker, Samuel and Sigal, Adam and Bijelic, Mario and Heide, Felix},
+    title     = {TruckDrive: Long-Range Autonomous Highway Driving Dataset},
+    booktitle = {Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)},
+    year      = {2026},
+  }

@@ -1,0 +1,5 @@
+defaults:
+  - roadwork4d
+  - _self_
+
+split_names: [roadwork4d_cl_train, roadwork4d_e2e_only_train]

@@ -18,7 +18,6 @@ from py123d.datatypes import (
     LogMetadata,
     Timestamp,
 )
-from py123d.datatypes.sensors.lidar import LidarID, LidarMergedMetadata
 from py123d.datatypes.sensors.pinhole_camera import PinholeCameraMetadata, PinholeIntrinsics
 from py123d.datatypes.vehicle_state.dynamic_state import DynamicStateSE3
 from py123d.datatypes.vehicle_state.ego_state_metadata import EgoStateSE3Metadata
@@ -29,18 +28,22 @@ from py123d.geometry.utils.rotation_utils import get_quaternion_array_from_euler
 from py123d.parser.base_dataset_parser import BaseLogParser, ModalitiesSync, ParsedCamera, ParsedLidar
 from py123d.parser.truckdrive.truckdrive_constants import (
     AEVA_JOINT_LIDAR_REL_PATH,
+    AEVA_LIDAR_ID,
     AEVA_REFERENCE_LIDAR_FRAME,
     CAMERA_ID_MAPPING,
     DATASET_NAME,
+    DEFAULT_REAR_AXLE_TO_CENTER_X_M,
+    DEFAULT_REAR_AXLE_TO_CENTER_Y_M,
+    DEFAULT_REAR_AXLE_TO_CENTER_Z_M,
     DEFAULT_VEHICLE_HEIGHT_M,
     DEFAULT_VEHICLE_LENGTH_M,
     DEFAULT_VEHICLE_NAME,
     DEFAULT_VEHICLE_WIDTH_M,
     DEFAULT_WHEEL_BASE_M,
+    EGO_FRAME,
     OUSTER_LIDAR_ID_MAPPING,
     TEST_SCENES,
     VAL_SCENES,
-    VEHICLE_FRAME,
     VELODYNE_FRAME,
 )
 from py123d.parser.truckdrive.truckdrive_labels import TRUCKDRIVE_BOX_DETECTIONS_SE3_METADATA, decode_class_id
@@ -66,24 +69,31 @@ class TruckDriveLogParser(BaseLogParser):
         data_root: Path,
         scene_name: str,
         split: str,
+        scenes_root: Optional[Path] = None,
     ) -> None:
+        """Initialize the log parser for one scene.
+
+        :param data_root: Dataset root that stored sensor paths are relative to (``TRUCKDRIVE_DATA_ROOT``).
+        :param scene_name: Scene folder name, e.g. ``scene_28_1``.
+        :param split: Split name of the scene.
+        :param scenes_root: Folder holding the scene folders, if not ``data_root`` itself (e.g. ``data_root/TruckDrive``).
+        """
         self._data_root = Path(data_root)
         self._scene_name = scene_name
-        self._scene_dir = self._data_root / scene_name
+        self._scene_dir = Path(scenes_root if scenes_root is not None else data_root) / scene_name
+        # Prefix of every stored sensor path: the scene folder relative to the data root.
+        self._scene_rel_dir = self._scene_dir.relative_to(self._data_root)
         self._split = split
         self._transform_tree = TransformTree(self._scene_dir / "calibrations" / "calib_tf_tree_full.json")
         self._trajectory = load_gt_trajectory(self._scene_dir / "poses" / "gt_trajectory.txt")
         self._ego_metadata = self._build_ego_metadata()
         self._camera_metadata = self._build_camera_metadata()
         self._ouster_lidar_metadata = self._build_ouster_lidar_metadata()
-        self._aeva_merged_metadata = LidarMergedMetadata(
-            {
-                LidarID.LIDAR_MERGED: LidarMetadata(
-                    lidar_name="aeva_joint_lidars",
-                    lidar_id=LidarID.LIDAR_MERGED,
-                    lidar_to_imu_se3=self._transform_tree.lookup(AEVA_REFERENCE_LIDAR_FRAME, VEHICLE_FRAME),
-                )
-            }
+        # The 7 Aeva lidars come pre-joined as one stream; stored as a standalone lidar next to the Ousters.
+        self._aeva_lidar_metadata = LidarMetadata(
+            lidar_name="aeva_joint_lidars",
+            lidar_id=AEVA_LIDAR_ID,
+            lidar_to_imu_se3=self._transform_tree.lookup(AEVA_REFERENCE_LIDAR_FRAME, EGO_FRAME),
         )
         self._aeva_index = build_sync_file_index(
             self._scene_dir / "lidar" / "aeva" / "joint_lidars" / "points",
@@ -107,8 +117,9 @@ class TruckDriveLogParser(BaseLogParser):
             self._scene_dir / "annotations" / "bounding_boxes",
             ["json"],
         )
-        self._lidar_aeva_to_vehicle = self._transform_tree.lookup(AEVA_REFERENCE_LIDAR_FRAME, VEHICLE_FRAME)
-        self._velodyne_to_vehicle = self._transform_tree.lookup(VELODYNE_FRAME, VEHICLE_FRAME)
+        # All extrinsics and the ego pose are expressed in ``base_link`` (FLU), not TruckDrive's FRD ``vehicle``.
+        self._lidar_aeva_to_ego = self._transform_tree.lookup(AEVA_REFERENCE_LIDAR_FRAME, EGO_FRAME)
+        self._velodyne_to_ego = self._transform_tree.lookup(VELODYNE_FRAME, EGO_FRAME)
 
     def get_log_metadata(self) -> LogMetadata:
         """Inherited, see superclass."""
@@ -160,14 +171,22 @@ class TruckDriveLogParser(BaseLogParser):
             length=DEFAULT_VEHICLE_LENGTH_M,
             height=DEFAULT_VEHICLE_HEIGHT_M,
             wheel_base=DEFAULT_WHEEL_BASE_M,
-            center_to_imu_se3=PoseSE3.identity(),
+            center_to_imu_se3=PoseSE3(
+                x=DEFAULT_REAR_AXLE_TO_CENTER_X_M,
+                y=DEFAULT_REAR_AXLE_TO_CENTER_Y_M,
+                z=DEFAULT_REAR_AXLE_TO_CENTER_Z_M,
+                qw=1.0,
+                qx=0.0,
+                qy=0.0,
+                qz=0.0,
+            ),
             rear_axle_to_imu_se3=PoseSE3.identity(),
         )
 
     def _build_ego_state(self, lidar_aeva_to_global: PoseSE3, timestamp: Timestamp) -> EgoStateSE3:
-        vehicle_to_global = rel_to_abs_se3(
+        ego_to_global = rel_to_abs_se3(
             origin=lidar_aeva_to_global,
-            pose_se3=self._lidar_aeva_to_vehicle.inverse,
+            pose_se3=self._lidar_aeva_to_ego.inverse,
         )
         dynamic_state = DynamicStateSE3(
             velocity=Vector3D.from_array(np.zeros(len(Vector3DIndex), dtype=np.float64)),
@@ -175,7 +194,7 @@ class TruckDriveLogParser(BaseLogParser):
             angular_velocity=Vector3D.from_array(np.zeros(len(Vector3DIndex), dtype=np.float64)),
         )
         return EgoStateSE3.from_imu(
-            imu_se3=vehicle_to_global,
+            imu_se3=ego_to_global,
             metadata=self._ego_metadata,
             timestamp=timestamp,
             dynamic_state_se3=dynamic_state,
@@ -193,7 +212,7 @@ class TruckDriveLogParser(BaseLogParser):
                 continue
             height, width, fx, fy, cx, cy = load_camera_calibration(calib_path)
             camera_frame = f"camera_leopard_{camera_name}"
-            camera_to_vehicle = self._transform_tree.lookup(camera_frame, VEHICLE_FRAME)
+            camera_to_ego = self._transform_tree.lookup(camera_frame, EGO_FRAME)
             metadata[camera_name] = PinholeCameraMetadata(
                 camera_name=camera_name,
                 camera_id=camera_id,
@@ -201,7 +220,7 @@ class TruckDriveLogParser(BaseLogParser):
                 distortion=None,
                 width=width,
                 height=height,
-                camera_to_imu_se3=camera_to_vehicle,
+                camera_to_imu_se3=camera_to_ego,
                 is_undistorted=True,
             )
         return metadata
@@ -216,14 +235,14 @@ class TruckDriveLogParser(BaseLogParser):
             metadata[ouster_name] = LidarMetadata(
                 lidar_name=ouster_name,
                 lidar_id=lidar_id,
-                lidar_to_imu_se3=self._transform_tree.lookup(ouster_frame, VEHICLE_FRAME),
+                lidar_to_imu_se3=self._transform_tree.lookup(ouster_frame, EGO_FRAME),
             )
         return metadata
 
     def _build_aeva_lidar(self, synced_file: SyncedFile, timestamp: Timestamp) -> ParsedLidar:
-        relative_path = Path(self._scene_name) / AEVA_JOINT_LIDAR_REL_PATH / synced_file.filename
+        relative_path = self._scene_rel_dir / AEVA_JOINT_LIDAR_REL_PATH / synced_file.filename
         return ParsedLidar(
-            metadata=self._aeva_merged_metadata,
+            metadata=self._aeva_lidar_metadata,
             start_timestamp=timestamp,
             end_timestamp=timestamp,
             dataset_root=self._data_root,
@@ -231,7 +250,7 @@ class TruckDriveLogParser(BaseLogParser):
         )
 
     def _build_ouster_lidar(self, ouster_name: str, synced_file: SyncedFile, timestamp: Timestamp) -> ParsedLidar:
-        relative_path = Path(self._scene_name) / "lidar" / "ouster" / ouster_name / "points" / synced_file.filename
+        relative_path = self._scene_rel_dir / "lidar" / "ouster" / ouster_name / "points" / synced_file.filename
         return ParsedLidar(
             metadata=self._ouster_lidar_metadata[ouster_name],
             start_timestamp=timestamp,
@@ -250,7 +269,7 @@ class TruckDriveLogParser(BaseLogParser):
         metadata = self._camera_metadata.get(camera_name)
         if metadata is None:
             return None
-        relative_path = Path(self._scene_name) / "camera" / "leopard" / camera_name / "images" / synced_file.filename
+        relative_path = self._scene_rel_dir / "camera" / "leopard" / camera_name / "images" / synced_file.filename
         if not (self._data_root / relative_path).is_file():
             return None
         camera_to_global = rel_to_abs_se3(origin=imu_to_global, pose_se3=metadata.camera_to_imu_se3)
@@ -263,7 +282,7 @@ class TruckDriveLogParser(BaseLogParser):
         )
 
     def _build_box_detections(
-        self, synced_file: SyncedFile, timestamp: Timestamp, vehicle_to_global: PoseSE3
+        self, synced_file: SyncedFile, timestamp: Timestamp, ego_to_global: PoseSE3
     ) -> BoxDetectionsSE3:
         json_path = self._scene_dir / "annotations" / "bounding_boxes" / synced_file.filename
         with json_path.open("r", encoding="utf-8") as file:
@@ -276,7 +295,7 @@ class TruckDriveLogParser(BaseLogParser):
 
         box_detections: List[BoxDetectionSE3] = []
         zero_velocity = Vector3D.from_array(np.zeros(len(Vector3DIndex), dtype=np.float64))
-        velodyne_to_global = rel_to_abs_se3(origin=vehicle_to_global, pose_se3=self._velodyne_to_vehicle)
+        velodyne_to_global = rel_to_abs_se3(origin=ego_to_global, pose_se3=self._velodyne_to_ego)
         for obj in objects:
             if not isinstance(obj, dict):
                 continue

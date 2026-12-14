@@ -10,6 +10,7 @@ import numpy as np
 from py123d.datatypes import LidarFeature, LidarID, LidarMetadata
 from py123d.geometry import PoseSE3
 from py123d.geometry.transform import reframe_points_3d_array
+from py123d.parser.truckdrive.truckdrive_constants import AEVA_LIDAR_ID
 
 _AEVA_JOINT_PATH_MARKER = "lidar/aeva/joint_lidars/points"
 _OUSTER_PATH_MARKER = "lidar/ouster/"
@@ -105,17 +106,14 @@ def load_truckdrive_point_cloud_data_from_path(
     reframe is applied here.
 
       :param bin_path: Absolute path to the ``.bin`` file.
-      :param lidar_metadatas: Optional per-lidar metadata (used to pick ``LidarID`` for Aeva merged).
+      :param lidar_metadatas: Per-lidar metadata of the stored modality, keyed by ``LidarID``.
       :return: ``(point_cloud_3d, point_cloud_features)`` with xyz float32 and feature arrays.
     """
     bin_path = Path(bin_path)
     path_str = bin_path.as_posix()
 
     if _AEVA_JOINT_PATH_MARKER in path_str:
-        lidar_id = LidarID.LIDAR_MERGED
-        if lidar_metadatas is not None and len(lidar_metadatas) == 1:
-            lidar_id = next(iter(lidar_metadatas))
-        return _load_aeva_joint_bin(bin_path, lidar_id, lidar_metadatas[lidar_id])
+        return _load_aeva_joint_bin(bin_path, AEVA_LIDAR_ID, lidar_metadatas[AEVA_LIDAR_ID])
 
     if _OUSTER_PATH_MARKER in path_str:
         return _load_ouster_bin(

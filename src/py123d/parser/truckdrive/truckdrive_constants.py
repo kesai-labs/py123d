@@ -59,7 +59,10 @@ OUSTER_LIDAR_NAMES: Tuple[str, ...] = (
 AEVA_JOINT_LIDAR_REL_PATH = "lidar/aeva/joint_lidars/points"
 
 # Frame names in calibrations/calib_tf_tree_full.json
+# NOTE: TruckDrive's ``vehicle`` frame is FRD (x-forward, y-right, z-down). ``base_link`` shares its origin
+# (rear-axle center) but is FLU (x-forward, y-left, z-up), which matches the py123d ego/IMU convention.
 VEHICLE_FRAME = "vehicle"
+EGO_FRAME = "base_link"
 VELODYNE_FRAME = "velodyne"
 AEVA_REFERENCE_LIDAR_FRAME = "lidar_aeva_forward_center_wide"
 
@@ -67,6 +70,11 @@ DEFAULT_WHEEL_BASE_M = 6.3115
 DEFAULT_VEHICLE_WIDTH_M = 2.6
 DEFAULT_VEHICLE_LENGTH_M = 8.532  # Tractor: 8.532 Tractor+Trailer: 22.0
 DEFAULT_VEHICLE_HEIGHT_M = 4.0
+# Ego box center relative to the rear axle (``base_link``, FLU).
+# the front bumper is 7.141 m ahead and the road 0.485 m below.
+DEFAULT_REAR_AXLE_TO_CENTER_X_M = 7.141 - DEFAULT_VEHICLE_LENGTH_M / 2.0
+DEFAULT_REAR_AXLE_TO_CENTER_Y_M = 0.0
+DEFAULT_REAR_AXLE_TO_CENTER_Z_M = DEFAULT_VEHICLE_HEIGHT_M / 2.0 - 0.485
 DEFAULT_VEHICLE_NAME = "freightliner_cascadia"
 
 LABEL_MAPPING: Dict[str, int] = {
@@ -498,9 +506,9 @@ CAMERA_ID_MAPPING: Dict[str, CameraID] = {
     "rearward_right_bottom_medium": CameraID.PCAM_B0,
     "rearward_right_top_medium": CameraID.FTCAM_R0,
     "sideward_left_front_wide": CameraID.FTCAM_L1,
-    "sideward_left_back_wide": CameraID.FTCAM_R1,
-    "sideward_right_front_wide": CameraID.FTCAM_R0,
-    "sideward_right_back_wide": CameraID.FTCAM_R1,
+    "sideward_left_back_wide": CameraID.FTCAM_L2,
+    "sideward_right_front_wide": CameraID.FTCAM_R1,
+    "sideward_right_back_wide": CameraID.FTCAM_R2,
 }
 
 OUSTER_LIDAR_ID_MAPPING: Dict[str, LidarID] = {
@@ -509,6 +517,6 @@ OUSTER_LIDAR_ID_MAPPING: Dict[str, LidarID] = {
     "sideward_right": LidarID.LIDAR_SIDE_RIGHT,
 }
 
-AEVA_LIDAR_ID = LidarID.LIDAR_MERGED
+AEVA_LIDAR_ID = LidarID.LIDAR_AEVAS_JOINED
 
-TRUCKDRIVE_SPLITS: Tuple[str, ...] = ("truckdrive_val", "truckdrive_test")
+TRUCKDRIVE_SPLITS: Tuple[str, ...] = ("truckdrive_train", "truckdrive_val", "truckdrive_test")

@@ -6,6 +6,7 @@ from py123d.datatypes.detections.box_detection_label import (
     DefaultBoxDetectionLabel,
     register_box_detection_label,
 )
+from py123d.parser.roadwork4d.roadwork4d_labels import ROADWork4DBoxDetectionLabel as ROADWork4DBoxDetectionLabel
 
 
 @register_box_detection_label
@@ -840,5 +841,39 @@ class ZodBoxDetectionLabel(BoxDetectionLabel):
             ZodBoxDetectionLabel.VULNERABLE_VEHICLE_STROLLER: DefaultBoxDetectionLabel.OTHER,
             ZodBoxDetectionLabel.VULNERABLE_VEHICLE_UNCLEAR: DefaultBoxDetectionLabel.OTHER,
             ZodBoxDetectionLabel.VULNERABLE_VEHICLE_WHEELCHAIR: DefaultBoxDetectionLabel.OTHER,
+        }
+        return mapping[self]
+
+
+@register_box_detection_label
+class TruckDriveBoxDetectionLabel(BoxDetectionLabel):
+    """TruckDrive mapped detection categories.
+
+    The raw TruckDrive ``class-id`` strings are first collapsed into these categories via
+    ``LABEL_MAPPING`` / ``MAPPED_CATEGORIES`` in :mod:`py123d.parser.truckdrive.truckdrive_constants`.
+    """
+
+    BIKE = 0
+    PASSENGER_CAR = 1
+    PERSON = 2
+    ROAD_OBSTRUCTION = 3
+    SEMI_TRUCK_CAB = 4
+    SEMI_TRUCK_TRAILER = 5
+    VEHICLE = 6
+    TRAFFIC_SIGN = 7
+    EMERGENCY_VEHICLE = 8
+
+    def to_default(self) -> DefaultBoxDetectionLabel:
+        """Inherited, see superclass."""
+        mapping = {
+            TruckDriveBoxDetectionLabel.BIKE: DefaultBoxDetectionLabel.TWO_WHEELER,
+            TruckDriveBoxDetectionLabel.PASSENGER_CAR: DefaultBoxDetectionLabel.VEHICLE,
+            TruckDriveBoxDetectionLabel.PERSON: DefaultBoxDetectionLabel.PERSON,
+            TruckDriveBoxDetectionLabel.ROAD_OBSTRUCTION: DefaultBoxDetectionLabel.BARRIER,
+            TruckDriveBoxDetectionLabel.SEMI_TRUCK_CAB: DefaultBoxDetectionLabel.VEHICLE,
+            TruckDriveBoxDetectionLabel.SEMI_TRUCK_TRAILER: DefaultBoxDetectionLabel.VEHICLE,
+            TruckDriveBoxDetectionLabel.VEHICLE: DefaultBoxDetectionLabel.VEHICLE,
+            TruckDriveBoxDetectionLabel.TRAFFIC_SIGN: DefaultBoxDetectionLabel.TRAFFIC_SIGN,
+            TruckDriveBoxDetectionLabel.EMERGENCY_VEHICLE: DefaultBoxDetectionLabel.VEHICLE,
         }
         return mapping[self]

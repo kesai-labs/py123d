@@ -12,11 +12,13 @@ Usage::
     py123d-download dataset=wod-motion
     py123d-download dataset=wod-perception
     py123d-download dataset=ncore
+    py123d-download dataset=truckdrive dataset.downloader.scenes=null  # gated: needs $HF_TOKEN
 
     # Select a subset
     py123d-download dataset=wod-motion dataset.downloader.num_shards=5
     py123d-download dataset=ncore dataset.downloader.num_clips=5 \
                     dataset.downloader.sample_random=true
+    py123d-download dataset=truckdrive 'dataset.downloader.scenes=[scene_28_1,scene_35_1]'
 
     # Preview the plan without fetching
     py123d-download dataset=ncore dataset.downloader.dry_run=true
