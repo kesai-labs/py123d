@@ -2,8 +2,8 @@
 (rig) frame, with each point's LiDAR, and the sweep that each box row belongs to.
 
 How a log stores a sweep differs by dataset. Some store all points of a sweep at the pose of the ego state on its sync
-row (AV2, nuScenes, PandaSet, WOD, KITTI-360, ZOD), nuPlan at the pose at the sweep's start, others each point at its
-own capture time (PAI-AV in both releases). :class:`~py123d.datatypes.sensors.lidar.LidarMetadata` states it
+row (PandaSet, WOD, KITTI-360, ZOD), some at the pose at the sweep's start (AV2, nuPlan) or end (nuScenes), others each
+point at its own capture time (PAI-AV in both releases). :class:`~py123d.datatypes.sensors.lidar.LidarMetadata` states it
 (``points_posed_at``), with the sensor's nominal sweep period and whether its extrinsic is known. Logs written before
 these fields state none of them; for those the facts are taken from the dataset's name (the ``*_BY_DATASET`` tables
 below).
@@ -18,7 +18,7 @@ from typing import Dict, Optional, Tuple, Union
 import numpy as np
 import numpy.typing as npt
 import pyarrow as pa
-from scipy.spatial.transform import Rotation, Slerp
+from scipy.spatial.transform import Rotation
 
 from py123d.api.scene.arrow.arrow_scene_api import ArrowSceneAPI
 from py123d.api.scene.arrow.modalities.arrow_lidar import ArrowLidarReader
@@ -30,31 +30,44 @@ from py123d.parser.nuplan.utils.nuplan_constants import NUPLAN_EGO_STATE_SE3_MET
 from py123d.parser.zod.utils.zod_constants import ZOD_LIDAR_SWEEP_PERIOD_US
 
 #: ``LidarMetadata.points_posed_at`` of the logs written before it, by dataset. Checked on converted logs of each
-#: (8 Dec 2026): the ego state on a sweep's sync row lies at the time whose pose the points are in (0.0 ms off on AV2,
-#: nuScenes, WOD and KITTI-360, 0.2 ms on PandaSet); PAI-AV's points carry their own times. On nuPlan the ego state on
+#: (8 Dec 2026): the ego state on a sweep's sync row lies at the time whose pose the points are in (0.0 ms off on WOD
+#: and KITTI-360, 0.2 ms on PandaSet); PAI-AV's points carry their own times. AV2 and nuScenes give a sweep in the ego
+#: pose of its time stamp, which is its start on AV2 and its end on nuScenes; logs converted asynchronously have an ego
+#: state there (0.0 ms off) but may hold another one, or none, on the sweep's sync row. On nuPlan the ego state on
 #: a sweep's sync row (the ego pose its lidar_pc row names) lies up to 5.5 ms from the sweep's start, and the points
 #: follow the pose at the start: registering consecutive sweeps placed with the poses at their starts leaves no
 #: residual that follows the ego states' offsets (slope 0.001 +- 0.008, 0: start, 1: ego state; 193 pairs, 9 logs).
 POINTS_POSED_AT_BY_DATASET: Dict[str, LidarPointsPosedAt] = {
-    "av2-sensor": LidarPointsPosedAt.SYNC_EGO_STATE,
+    "av2-sensor": LidarPointsPosedAt.SWEEP_START,
     "kitti360": LidarPointsPosedAt.SYNC_EGO_STATE,
     "nuplan": LidarPointsPosedAt.SWEEP_START,
-    "nuscenes": LidarPointsPosedAt.SYNC_EGO_STATE,
+    "nuscenes": LidarPointsPosedAt.SWEEP_END,
     "pandaset": LidarPointsPosedAt.SYNC_EGO_STATE,
     "wod-perception": LidarPointsPosedAt.SYNC_EGO_STATE,
+    "wod_perception": LidarPointsPosedAt.SYNC_EGO_STATE,  # the name in logs written before the dataset's rename
     "zod": LidarPointsPosedAt.SYNC_EGO_STATE,
     "ncore": LidarPointsPosedAt.POINT_TIME,
     "physical-ai-av": LidarPointsPosedAt.POINT_TIME,
 }
 #: ``LidarMetadata.sweep_period_us`` of the logs written before it, by dataset
 SWEEP_PERIOD_US_BY_DATASET: Dict[str, int] = {"zod": ZOD_LIDAR_SWEEP_PERIOD_US}
-#: datasets whose LiDAR extrinsics are stand-ins (``LidarMetadata.extrinsic_is_known`` False) in logs written before it
-EXTRINSIC_UNKNOWN_DATASETS = ("nuplan",)
+#: the LiDARs whose extrinsics are stand-ins (``LidarMetadata.extrinsic_is_known`` False) in logs written before it, by
+#: dataset. ZOD publishes the extrinsic of its roof LiDAR only, which its side LiDARs carry too.
+EXTRINSIC_UNKNOWN_BY_DATASET: Dict[str, Tuple[LidarID, ...]] = {
+    "nuplan": tuple(LidarID),
+    "nureasoning": tuple(LidarID),
+    "zod": (LidarID.LIDAR_SIDE_LEFT, LidarID.LIDAR_SIDE_RIGHT),
+}
 #: the vehicle's centre height in the IMU frame where logs written before a correction hold another
 EGO_CENTER_Z_BY_DATASET: Dict[str, float] = {"nuplan": NUPLAN_EGO_STATE_SE3_METADATA.center_to_imu_se3.z}
-#: times this far outside a pose track take the pose at its nearest end; further out is an error. ZOD's sweeps reach
-#: up to about 90 ms past the log's first and last ego state.
-MAX_POSE_CLAMP_US = 200_000
+#: up to this far outside a pose track the motion at its nearest end is continued; further out is an error. The last
+#: sweep of an AV2 or NCore log ends 100 ms after the log's last ego state. Predicting poses of converted logs of 9
+#: datasets 100 ms ahead this way is off by a median of 3-12 mm per dataset (14 Dec 2026).
+MAX_POSE_EXTRAPOLATION_US = 200_000
+#: the motion that is continued is taken over at least this long, so that two poses close in time do not set it
+MIN_EXTRAPOLATION_BASELINE_US = 50_000
+#: a box row belongs to the sweep whose points are in the pose of the same time, up to rounding
+BOX_TIME_TOLERANCE_US = 1_000
 
 
 @dataclass(frozen=True)
@@ -91,8 +104,9 @@ def read_lidar_sweep(
     """The sweep in row ``index`` of a LiDAR's table, motion-compensated to its end.
 
     Each point is placed in the world with the pose it is stored in (``points_posed_at``: the pose of the ego state on
-    the sweep's sync row, at the sweep's start, or at its own capture time) and brought back into the IMU frame at the
-    sweep's end. Times up to ``MAX_POSE_CLAMP_US`` outside the pose track take the pose at its nearest end.
+    the sweep's sync row, at the sweep's start or end, or at its own capture time) and brought back into the IMU frame
+    at the sweep's end. Up to ``MAX_POSE_EXTRAPOLATION_US`` outside the pose track its motion is continued. With a
+    single pose the rig is taken to stand still, which still places the points of a whole sweep stored in that pose.
 
     :param log_dir: The log directory.
     :param index: The row of the sweep in the LiDAR's table.
@@ -102,8 +116,8 @@ def read_lidar_sweep(
     :param ego_box: ``[2, 3]`` low and high corner of a box in the IMU frame (see :func:`ego_box`); the points stored
         inside it are dropped.
     :raises ValueError: If the log does not say how the sweep is stored and its dataset is not known, if the sweep
-        holds points of a LiDAR its metadata lacks, if points stored at their own time have no time, or if a pose is
-        needed far outside the pose track.
+        holds points of a LiDAR its metadata lacks, if points stored at their own time have no time or only a single
+        pose to compensate them with, or if a pose is needed far outside the pose track.
     """
     log_dir = Path(log_dir)
     scene = ArrowSceneAPI(log_dir)
@@ -127,34 +141,61 @@ def read_lidar_sweep(
     unknown = np.setdiff1d(lidar_ids, [int(i) for i in posed_at])
     if len(unknown) > 0:
         raise ValueError(f"{log_dir}: {key} holds points of LiDARs {unknown.tolist()} that its metadata lacks")
-    pose_times_us = np.empty(len(stored), np.int64)
+    track = _PoseTrack(*(imu_se3 if imu_se3 is not None else _log_imu_se3(log_dir)))
+    world = np.empty_like(stored)
     for point_lidar_id, posed in posed_at.items():
         points = lidar_ids == int(point_lidar_id)
         if not points.any():
             continue
         if posed is LidarPointsPosedAt.SYNC_EGO_STATE:
-            pose_times_us[points] = _sync_ego_state_time_us(log_dir, key, index)
+            ego_time_us, ego_imu_se3 = _sync_ego_state(log_dir, key, index)
+            # The log's pose is taken from the row itself: ego states of several rows can share a time stamp.
+            ego_track = track if imu_se3 is not None else _PoseTrack(ego_time_us, ego_imu_se3)
+            world[points] = _imu_to_world(stored[points], ego_time_us, ego_track)
         elif posed is LidarPointsPosedAt.SWEEP_START:
-            pose_times_us[points] = start_us
+            world[points] = _imu_to_world(stored[points], np.array([start_us]), track)
+        elif posed is LidarPointsPosedAt.SWEEP_END:
+            world[points] = _imu_to_world(stored[points], np.array([end_us]), track)
         elif timestamps_us is None:
             raise ValueError(f"{log_dir}: the points of {key} are stored at their capture time, which the log lacks")
+        elif len(track) < 2:
+            raise ValueError(
+                f"{log_dir}: points stored at their capture time need at least two poses to compensate them"
+            )
         else:
-            pose_times_us[points] = timestamps_us[points]
+            world[points] = _imu_to_world(stored[points], timestamps_us[points], track)
 
-    track = _PoseTrack(*(imu_se3 if imu_se3 is not None else _log_imu_se3(log_dir)))
-    xyz, imu_to_global_at_end = _motion_compensate(stored, pose_times_us, track, end_us)
+    position, rotation = track.at(np.array([end_us]))
+    imu_to_global_at_end = np.eye(4)
+    imu_to_global_at_end[:3, :3] = rotation.as_matrix()[0]
+    imu_to_global_at_end[:3, 3] = position[0]
+    xyz = (world - position[0]) @ imu_to_global_at_end[:3, :3]
     return LidarSweep(xyz, intensity, lidar_ids, timestamps_us, start_us, end_us, imu_to_global_at_end)
 
 
 def box_detection_sweeps(
     log_dir: Union[Path, str], lidar_id: Union[LidarID, str] = LidarID.LIDAR_MERGED
 ) -> npt.NDArray[np.int64]:
-    """``[n]`` for every row of the log's box detections, the row of the sweep on its sync row in the LiDAR's table
-    (-1: none). A box row shows the objects as that sweep scanned them."""
+    """``[n]`` for every row of the log's box detections, the row of its sweep in the LiDAR's table (-1: none). A box
+    row shows the objects as that sweep scanned them.
+
+    Where the points of a sweep are in the pose at its start or end (``points_posed_at``), the box row's sweep is the
+    one that starts or ends at the time of the boxes; the sync row of a log converted asynchronously can hold another
+    sweep. Otherwise it is the sweep on the box row's sync row."""
     log_dir = Path(log_dir)
     box_key = get_modality_key(ModalityType.BOX_DETECTIONS_SE3)
     lidar_key = get_modality_key(ModalityType.LIDAR, lidar_id)
-    sweeps = np.full(_table(log_dir, box_key).num_rows, -1, np.int64)
+    box_table, lidar_table = _table(log_dir, box_key), _table(log_dir, lidar_key)
+
+    scene = ArrowSceneAPI(log_dir)
+    stated = {m.points_posed_at for m in _lidar_metadatas(scene, lidar_id).values()}
+    facts = {POINTS_POSED_AT_BY_DATASET.get(scene.dataset) if fact is None else fact for fact in stated}
+    if facts in ({LidarPointsPosedAt.SWEEP_START}, {LidarPointsPosedAt.SWEEP_END}):
+        column = "timestamp_us" if facts == {LidarPointsPosedAt.SWEEP_START} else "end_timestamp_us"
+        box_times_us = box_table[f"{box_key}.timestamp_us"].to_numpy()
+        return _nearest_rows(lidar_table[f"{lidar_key}.{column}"].to_numpy(), box_times_us, BOX_TIME_TOLERANCE_US)
+
+    sweeps = np.full(box_table.num_rows, -1, np.int64)
     boxes, lidars = _sync_pairs(log_dir, box_key, lidar_key)
     sweeps[boxes] = lidars
     return sweeps
@@ -194,8 +235,8 @@ def lidar_extrinsic_is_known(
 ) -> Dict[LidarID, bool]:
     """For each LiDAR (of a merged table: each it holds), whether its ``lidar_to_imu_se3`` is the real extrinsic."""
     scene = ArrowSceneAPI(Path(log_dir))
-    unknown_dataset = scene.dataset in EXTRINSIC_UNKNOWN_DATASETS
-    return {i: m.extrinsic_is_known and not unknown_dataset for i, m in _lidar_metadatas(scene, lidar_id).items()}
+    unknown = EXTRINSIC_UNKNOWN_BY_DATASET.get(scene.dataset, ())
+    return {i: m.extrinsic_is_known and i not in unknown for i, m in _lidar_metadatas(scene, lidar_id).items()}
 
 
 def _table(log_dir: Path, modality_key: str) -> pa.Table:
@@ -233,6 +274,8 @@ def _point_lidar_ids(
     """The stored per-point ids; without them, the only LiDAR of the sweep's metadata."""
     if ids is not None:
         return np.asarray(ids, np.uint8)
+    if num_points == 0:
+        return np.zeros(0, np.uint8)
     assert len(metadatas) == 1, f"a sweep of {len(metadatas)} LiDARs without per-point ids"
     return np.full(num_points, int(next(iter(metadatas))), np.uint8)
 
@@ -251,14 +294,30 @@ def _sync_pairs(log_dir: Path, from_key: str, to_key: str) -> Tuple[npt.NDArray[
     return rows[:, 0], rows[:, 1]
 
 
-def _sync_ego_state_time_us(log_dir: Path, lidar_key: str, index: int) -> int:
-    """The time of the ego state on the sync row of the sweep in row ``index``."""
+def _nearest_rows(
+    row_times_us: npt.NDArray[np.int64], times_us: npt.NDArray[np.int64], tolerance_us: int
+) -> npt.NDArray[np.int64]:
+    """``[n]`` for each time, the row whose time is nearest (-1: none within the tolerance)."""
+    if len(row_times_us) == 0:
+        return np.full(len(times_us), -1, np.int64)
+    order = np.argsort(row_times_us, kind="stable")
+    ordered = row_times_us[order]
+    after = np.clip(np.searchsorted(ordered, times_us), 0, len(ordered) - 1)
+    before = np.maximum(after - 1, 0)
+    nearest = np.where(np.abs(times_us - ordered[before]) < np.abs(ordered[after] - times_us), before, after)
+    return np.where(np.abs(ordered[nearest] - times_us) <= tolerance_us, order[nearest], -1)
+
+
+def _sync_ego_state(log_dir: Path, lidar_key: str, index: int) -> Tuple[npt.NDArray[np.int64], npt.NDArray[np.float64]]:
+    """The ego state on the sync row of the sweep in row ``index``: its time ``[1]`` and IMU-to-global pose ``[1, 7]``."""
     ego_key = get_modality_key(ModalityType.EGO_STATE_SE3)
     lidar_rows, ego_rows = _sync_pairs(log_dir, lidar_key, ego_key)
     found = np.flatnonzero(lidar_rows == index)
     if len(found) == 0:
         raise ValueError(f"{log_dir}: the sweep in row {index} of {lidar_key} has no ego state on its sync row")
-    return int(_table(log_dir, ego_key)[f"{ego_key}.timestamp_us"][int(ego_rows[found[0]])].as_py())
+    row = int(ego_rows[found[0]])
+    times_us, poses = _log_imu_se3(log_dir)
+    return times_us[row : row + 1], poses[row : row + 1]
 
 
 def _log_imu_se3(log_dir: Path) -> Tuple[npt.NDArray[np.int64], npt.NDArray[np.float64]]:
@@ -270,36 +329,52 @@ def _log_imu_se3(log_dir: Path) -> Tuple[npt.NDArray[np.int64], npt.NDArray[np.f
 
 
 class _PoseTrack:
-    """IMU-to-global poses over time, interpolated linearly in position and spherically in rotation."""
+    """IMU-to-global poses over time, interpolated linearly in position and spherically in rotation. Outside the track
+    the motion at its nearest end is continued for at most ``MAX_POSE_EXTRAPOLATION_US``; a single pose stays as it is.
+    Of poses with the same time stamp the first counts."""
 
     def __init__(self, timestamps_us: npt.NDArray[np.int64], imu_se3: npt.NDArray[np.float64]) -> None:
-        imu_se3 = np.asarray(imu_se3, np.float64)
-        self._timestamps_us = np.asarray(timestamps_us, np.int64)
+        self._timestamps_us, first_rows = np.unique(np.asarray(timestamps_us, np.int64), return_index=True)
+        imu_se3 = np.asarray(imu_se3, np.float64)[first_rows]
         self._position = imu_se3[:, :3].copy()
-        self._knots_s = (self._timestamps_us - self._timestamps_us[0]) / 1e6
-        self._slerp = Slerp(self._knots_s, Rotation.from_quat(imu_se3[:, [4, 5, 6, 3]]))
+        self._rotation = Rotation.from_quat(imu_se3[:, [4, 5, 6, 3]])
+
+    def __len__(self) -> int:
+        return len(self._timestamps_us)
 
     def at(self, times_us: npt.NDArray[np.int64]) -> Tuple[npt.NDArray[np.float64], Rotation]:
         """Positions ``[n, 3]`` and rotations at ``times_us``."""
         times_us = np.atleast_1d(np.asarray(times_us, np.int64))
         first, last = int(self._timestamps_us[0]), int(self._timestamps_us[-1])
-        if times_us.min() < first - MAX_POSE_CLAMP_US or times_us.max() > last + MAX_POSE_CLAMP_US:
+        if times_us.min() < first - MAX_POSE_EXTRAPOLATION_US or times_us.max() > last + MAX_POSE_EXTRAPOLATION_US:
             raise ValueError(f"times {times_us.min()}..{times_us.max()} µs lie outside the poses {first}..{last} µs")
-        seconds = (np.clip(times_us, first, last) - first) / 1e6
-        position = np.stack([np.interp(seconds, self._knots_s, self._position[:, k]) for k in range(3)], axis=1)
-        return position, self._slerp(seconds)
+        if len(self) == 1:
+            row = np.zeros(len(times_us), np.int64)
+            return self._position[row], self._rotation[row]
+
+        # the two poses whose motion gives each time: those around it; outside the track, its end and the nearest pose
+        # at least the baseline away from it
+        end = len(self) - 1
+        before = np.clip(np.searchsorted(self._timestamps_us, times_us, side="right") - 1, 0, end - 1)
+        after = before + 1
+        baseline_us = MIN_EXTRAPOLATION_BASELINE_US
+        head = np.searchsorted(self._timestamps_us, first + baseline_us, side="left")
+        tail = np.searchsorted(self._timestamps_us, last - baseline_us, side="right") - 1
+        after = np.where(times_us < first, min(int(head), end), after)
+        before = np.where(times_us > last, max(int(tail), 0), before)
+
+        start_us = self._timestamps_us[before]
+        fraction = (times_us - start_us) / (self._timestamps_us[after] - start_us)  # outside [0, 1]: continued
+        position = self._position[before] + fraction[:, None] * (self._position[after] - self._position[before])
+        turn = (self._rotation[before].inv() * self._rotation[after]).as_rotvec()
+        return position, self._rotation[before] * Rotation.from_rotvec(fraction[:, None] * turn)
 
 
-def _motion_compensate(
-    xyz: npt.NDArray[np.float64], pose_times_us: npt.NDArray[np.int64], track: _PoseTrack, end_us: int
-) -> Tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
-    """Points in the IMU frame at their pose times -> the IMU frame at ``end_us``; and the IMU-to-global pose there."""
+def _imu_to_world(
+    xyz: npt.NDArray[np.float64], pose_times_us: npt.NDArray[np.int64], track: _PoseTrack
+) -> npt.NDArray[np.float64]:
+    """Points in the IMU frame at their pose times (``[n]``, or ``[1]`` for all) -> the world."""
     # the points of a column of a spinning LiDAR share a time and so a pose
     times_us, column = np.unique(pose_times_us, return_inverse=True)
     position, rotation = track.at(times_us)
-    world = rotation[column].apply(xyz) + position[column]
-    end_position, end_rotation = track.at(np.array([end_us]))
-    imu_to_global_at_end = np.eye(4)
-    imu_to_global_at_end[:3, :3] = end_rotation.as_matrix()[0]
-    imu_to_global_at_end[:3, 3] = end_position[0]
-    return end_rotation.inv().apply(world - end_position[0]), imu_to_global_at_end
+    return rotation[column].apply(xyz) + position[column]
