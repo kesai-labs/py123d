@@ -9,7 +9,10 @@ encoded or decoded.
 The adapter decides how to code every lidar of a sweep: with the Spindle configuration that is shipped for the dataset
 and lidar (``spindle_dataset``, the dataset of the log), else with one fitted on the first sweep of that lidar (and
 carried in the blob), else on a plain grid of the bound where Spindle does not pay off. The decoded points are within
-the bound, in the order of the input, every feature is kept, and the intensity keeps its ranks.
+the bound and in the order of the input, except for AV2 (points of the same time come back sorted) and NCore and
+PhysicalAI-AV (sorted by lidar, time and laser, as the order of their original data carries no information). The time
+of every point is kept within 1 microsecond, the intensity with a rank correlation of at least 0.98 per sweep, and the
+other features exactly (a range within the bound).
 
 Spindle is made for spinning lidars, but it codes every lidar: one that does not spin ends up on its grid of the
 bound (or with a shipped configuration of that lidar). The lidar writer gives Spindle the spinning lidars, and the
@@ -94,7 +97,8 @@ def load_point_cloud_from_spindle_binary(blob: bytes) -> Tuple[npt.NDArray[np.fl
     """Decode a blob of Spindle.
 
     :param blob: The blob.
-    :return: (N, 3) float32 positions in the ego frame, in the order of the input, and the features.
+    :return: (N, 3) float32 positions in the ego frame, and the features (in the order of the input, except for
+        the datasets named in the module docstring).
     """
     if bytes(blob[:4]) == UNSUPPORTED_MAGIC:
         raise ValueError(

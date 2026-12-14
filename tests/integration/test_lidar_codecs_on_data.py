@@ -126,7 +126,7 @@ def _convert(entry: Dict[str, Any], variant: str, out: Path) -> List[Path]:
         ModalityType.CAMERA_INSTANCE,
         ModalityType.CAMERA_DEPTH,
     )
-    codec =["++dataset.log_writer_config.lidar_codec=ipc_zstd"] if variant == "reference" else ["codec=spindle"]
+    codec = ["++dataset.log_writer_config.lidar_codec=ipc_zstd"] if variant == "reference" else ["codec=spindle"]
     overrides = (
         [f"dataset={entry['dataset']}", f"dataset_paths.py123d_data_root={out}"]
         + ["dataset.log_writer_config.lidar_store_option=binary"]
@@ -379,8 +379,7 @@ class DatasetCheck:
     @property
     def failures(self) -> List[str]:
         return [
-            message if count == 1 else f"{message} (and {count - 1} more)"
-            for message, count in self._failures.values()
+            message if count == 1 else f"{message} (and {count - 1} more)" for message, count in self._failures.values()
         ]
 
     def lidar(self, name: str) -> Dict[str, Any]:
@@ -607,8 +606,7 @@ class DatasetCheck:
             far = distance > tolerance
             if far.any():
                 self.fail(
-                    f"{where}: {label}: {int(far.sum())} kedec points beyond kedec's error "
-                    f"(max {distance.max():.4f})"
+                    f"{where}: {label}: {int(far.sum())} kedec points beyond kedec's error (max {distance.max():.4f})"
                 )
         if finite_ref.sum() != finite_got.sum():
             self.fail(

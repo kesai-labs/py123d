@@ -60,7 +60,8 @@ class PointCloudCodecConfig:
     kedec_int_choice: str = "estimate"
 
     # --- Spindle (lidar only, extra "spindle"; see py123d.common.io.lidar.spindle_lidar_io) ---
-    # Largest position error of every point, in meters. The intensity keeps its ranks, not its values.
+    # Largest position error of every point, in meters. The intensity keeps a rank correlation of at least 0.98 per
+    # sweep, not its values.
     spindle_bound_m: float = 0.02
     # The dataset whose shipped Spindle configurations are used (by lidar). Empty: the dataset of the log, which the
     # lidar writer fills in. A lidar without a shipped configuration gets one fitted on its first sweep.

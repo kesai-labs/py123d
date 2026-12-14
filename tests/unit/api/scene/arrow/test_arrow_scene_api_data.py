@@ -577,6 +577,18 @@ class TestCameraConvenienceMethods:
         result = api.get_lidar_at_timestamp(Timestamp.from_us(0), LidarID.LIDAR_MERGED, criteria="exact")
         assert isinstance(result, Lidar)
 
+    def test_get_lidar_at_timestamp_passes_the_lidar_on(self, camera_log, monkeypatch):
+        """In a merged lidar file, the reader gets the lidar that was asked for (as with get_lidar_at_iteration)."""
+        from py123d.datatypes.sensors.lidar import LidarID
+
+        log_dir, scene_meta, _, _ = camera_log
+        api = ArrowSceneAPI(log_dir, scene_meta)
+        calls = []
+        monkeypatch.setattr(api, "get_modality_at_timestamp", lambda **kwargs: calls.append(kwargs))
+        api.get_lidar_at_timestamp(Timestamp.from_us(0), LidarID.LIDAR_TOP, criteria="exact")
+        assert calls[0]["modality_id"] == LidarID.LIDAR_MERGED
+        assert calls[0]["lidar_id"] == LidarID.LIDAR_TOP
+
     def test_get_lidar_metadatas(self, camera_log):
         from py123d.datatypes.sensors.lidar import LidarID
 

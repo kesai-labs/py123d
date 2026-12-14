@@ -11,8 +11,9 @@ A lidar file whose points all go to one codec stores the plain blob of that code
 in one sweep, told apart by the feature ``ids``) whose lidars use different codecs stores every sweep as one per-lidar
 blob (:func:`encode_point_cloud_per_lidar`): the points of every codec are coded on their own with that codec (every
 lidar of :data:`SMALLEST` on its own), and the blob records which rows went where. Decoding gives every row back at its
-place: a part whose codec keeps the order of its points (Spindle, LAZ, Draco, IPC) comes back in the order of the
-input, a part of kedec in the order kedec gives. All features are kept.
+place: a part whose codec keeps the order of its points (LAZ, Draco, IPC, Spindle for most datasets) comes back in
+the order of the input, a part of kedec or of Spindle that reorders in the order that codec gives. All features are
+kept.
 
 Layout: the magic ``PL3D``, a version byte, then a msgpack map with ``rows`` (the number of points), ``parts`` (per
 part the codec name, the lidar ids and the blob of that codec), ``runs`` (the part of every row, run-length coded as

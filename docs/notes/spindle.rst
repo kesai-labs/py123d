@@ -4,7 +4,10 @@ Spindle Lidar Codec
 `Spindle <https://github.com/nightrome/spindle-lidar>`_ (Holger Caesar) is a lidar codec for spinning lidars. It
 places every point of a sweep in the grid of firings and lasers, predicts its direction from the cell and stores a
 range and two small corrections. Every point stays within a bound of its original position (2 cm by default). The
-order of the points and every feature are kept, and the intensity keeps its ranks, not its values.
+order of the points is kept, except for AV2 (points of the same time come back sorted) and NCore and PhysicalAI-AV
+(sorted by lidar, time and laser, as the order of their original data carries no information). Every feature is kept:
+the time within 1 microsecond, the intensity with a rank correlation of at least 0.98 per sweep (not its values), the
+others exactly.
 
 Spindle is an optional extra and no dataset uses it by default:
 
@@ -61,9 +64,9 @@ A lidar file of one lidar stores the blobs of the codec of that lidar (with ``sm
 sweep). A merged lidar file (several lidars in one sweep, told apart by the feature ``ids``) whose lidars use different
 codecs stores a per-lidar blob per sweep: the points of every codec are coded with that codec (every lidar of
 ``smallest`` on its own), and the blob records which rows went where. The reader puts every row back at its place.
-The rows of a codec that keeps the order (Spindle, LAZ, Draco, IPC) come back in the order of
-the input, the rows of kedec in the order that kedec gives. All features are kept. Logs written before, with one codec
-for all lidars, read as before.
+The rows of a codec that keeps the order (LAZ, Draco, IPC, Spindle for most datasets) come back in the order of the
+input, the rows of kedec, or of Spindle where it reorders, in the order that codec gives. All features are kept. Logs
+written before, with one codec for all lidars, read as before.
 
 
 How Spindle codes a lidar
