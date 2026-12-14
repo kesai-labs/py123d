@@ -231,3 +231,79 @@ A 3D oriented bounding box, stored as a flat array of length 10:
    * - height
      - ``BoundingBoxSE3Index.HEIGHT`` (9)
      - Extent along Z (up)
+
+
+.. _lidar-sweeps:
+
+Lidar Sweeps
+------------
+
+A spinning lidar takes 50 to 100 ms for a sweep, and the ego vehicle moves meanwhile. The points of a sweep therefore
+belong to an ego pose at some moment, and that moment differs by dataset.
+
+:meth:`SceneAPI.get_lidar_at_iteration() <py123d.api.SceneAPI.get_lidar_at_iteration>` returns the points **as the log
+stores them**, in the IMU frame. It does not motion compensate them, and the pose that places them in the world is not
+always the ego state of the same iteration. For a single sweep at low speed the difference is small. It matters when
+sweeps are stacked, placed in the world or compared with boxes at speed.
+
+:func:`~py123d.api.scene.arrow.lidar_sweeps.read_lidar_sweep` takes care of both. It returns the points in the IMU frame
+at the end of the sweep, together with the ego pose at that time:
+
+.. code-block:: python
+
+   from py123d.api.scene.arrow.lidar_sweeps import read_lidar_sweep
+
+   sweep = read_lidar_sweep(log_dir, index)  # row `index` of the merged lidar table
+   pose = sweep.imu_to_global_at_end         # [4, 4], IMU-to-global at the end of the sweep
+   world_xyz = sweep.xyz @ pose[:3, :3].T + pose[:3, 3]
+
+The moment is stated in the log, as ``LidarMetadata.points_posed_at``
+(:class:`~py123d.datatypes.LidarPointsPosedAt`). Logs converted before this field existed do not need to be converted
+again: the reader then goes by the name of the dataset.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 22 18 38
+
+   * - Dataset
+     - ``points_posed_at``
+     - Motion compensated
+     - Placing the points with the ego state of the same iteration
+   * - AV2 (sensor)
+     - ``SWEEP_START``
+     - Yes
+     - Right, except for logs converted with ``async_conversion=true``, where the iteration can hold the ego state of
+       another time.
+   * - nuScenes
+     - ``SWEEP_END``
+     - Yes
+     - As for AV2.
+   * - nuPlan
+     - ``SWEEP_START``
+     - Yes
+     - Off by up to 5.5 ms of ego motion (about 5 cm at 10 m/s), which ``read_lidar_sweep`` corrects. Measured on
+       converted logs, the points also lie 20 to 30 ms later than the start of the sweep (about 0.25 m at 10 m/s).
+       ``read_lidar_sweep`` **does not correct this**.
+   * - WOD-Perception
+     - ``SYNC_EGO_STATE``
+     - Yes
+     - Right.
+   * - PandaSet
+     - ``SYNC_EGO_STATE``
+     - Yes
+     - Right.
+   * - ZOD
+     - ``SYNC_EGO_STATE``
+     - Yes, when the points are loaded
+     - Right.
+   * - KITTI-360
+     - ``SYNC_EGO_STATE``
+     - **No**
+     - Right straight ahead. Behind the vehicle the points are off by up to 50 ms of ego motion (about 0.5 m at 10 m/s).
+       The sweeps have no time per point, and ``read_lidar_sweep`` **does not correct this**.
+   * - Physical AI AV, NCore
+     - ``POINT_TIME``
+     - No, but each point has its capture time
+     - Off by up to a whole sweep (100 ms) of ego motion (about 1 m at 10 m/s). ``read_lidar_sweep`` corrects this.
+
+For the other datasets the moment is not stated yet. ``read_lidar_sweep`` raises an error for them rather than guess.

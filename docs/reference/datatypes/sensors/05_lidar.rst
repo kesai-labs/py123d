@@ -19,6 +19,14 @@ Lidar Metadata
    :autoclasstoc:
 
 
+Where the Points Are Posed
+--------------------------
+
+.. autoclass:: py123d.datatypes.LidarPointsPosedAt
+   :no-inherited-members:
+   :exclude-members: __init__, __new__
+
+
 Lidar IDs
 ---------
 

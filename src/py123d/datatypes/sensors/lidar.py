@@ -104,7 +104,7 @@ class LidarPointsPosedAt(SerialIntEnum):
 
     SYNC_EGO_STATE = 0
     """All points of a sweep at the pose of the ego state on the sweep's sync row (the sweep is motion compensated
-    to that pose)."""
+    to that pose; KITTI-360 gives it uncompensated and it is taken as it is)."""
 
     POINT_TIME = 1
     """Each point at the pose at its own capture time (:attr:`LidarFeature.TIMESTAMPS`)."""
