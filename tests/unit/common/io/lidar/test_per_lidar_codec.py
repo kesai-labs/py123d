@@ -370,3 +370,128 @@ def test_spindle_for_the_spinning_lidar_kedec_for_the_rest(tmp_path: Path):
     rows = merged.point_cloud_features["row"][~top].astype(np.int64)
     assert np.linalg.norm(merged.point_cloud_3d[~top].astype(np.float64) - xyz[rows], axis=1).max() <= 0.02 + 1e-6
     assert len(by_lidar[TOP].point_cloud_3d) == top.sum() and len(by_lidar[FRONT].point_cloud_3d) == (~top).sum()
+
+
+def test_lidar_codec_of_every_rule():
+    """The order of the rules: by LidarID name, by lidar name, spinning, the other lidars, the default codec."""
+    unknown_pattern = LidarModel(model_name="Pseudo lidar", scan_pattern=LidarScanPattern.UNKNOWN)
+    spinning = metadata_of(LidarID.LIDAR_TOP, SPINNING, name="roof")
+    raster = metadata_of(LidarID.LIDAR_FRONT, RASTER)
+    other = metadata_of(LidarID.LIDAR_BACK, unknown_pattern)
+    # The scan pattern UNKNOWN does not spin.
+    assert lidar_codec_of(other, "kedec", "spindle") == "kedec"
+    assert lidar_codec_of(other, "kedec", "spindle", None, "laz") == "laz"
+    assert lidar_codec_of(raster, "kedec", None, None, "laz") == "laz"
+    # A codec by lidar beats the scan pattern, for a spinning lidar and for the others.
+    assert lidar_codec_of(spinning, "kedec", "spindle", {"LIDAR_TOP": "kedec"}, SMALLEST) == "kedec"
+    assert lidar_codec_of(raster, "kedec", "spindle", {"LIDAR_FRONT": "spindle"}, SMALLEST) == "spindle"
+    assert lidar_codec_of(spinning, "kedec", "spindle", {"roof": "draco"}) == "draco"
+    # The LidarID name comes before the lidar name; the codecs of other lidars do not matter.
+    assert lidar_codec_of(spinning, "kedec", "spindle", {"roof": "draco", "LIDAR_TOP": "laz"}) == "laz"
+    assert lidar_codec_of(spinning, "kedec", "spindle", {"LIDAR_FRONT": "laz"}) == "spindle"
+    assert lidar_codec_of(spinning, "kedec", None, {}, None) == "kedec"
+
+
+def _three_lidar_sweep():
+    """The mixed sweep with a third lidar (back) whose points follow the others."""
+    xyz, features = mixed_sweep()
+    back = raster_points(500, seed=11) * np.array([-1.0, 1.0, 1.0], dtype=np.float32)
+    back_features = {
+        INTENSITY: np.arange(500, dtype=np.uint8),
+        CHANNEL: np.zeros(500, dtype=np.uint8),
+        TIMESTAMPS: 1_700_000_000_000_000 + np.arange(500, dtype=np.int64),
+        IDS: np.full(500, int(LidarID.LIDAR_BACK), dtype=np.uint8),
+        "row": np.arange(len(xyz), len(xyz) + 500, dtype=np.uint32),
+    }
+    xyz = np.concatenate([xyz, back])
+    features = {key: np.concatenate([values, back_features[key]]) for key, values in features.items()}
+    return xyz, features
+
+
+def test_lidar_without_points_has_no_part():
+    """A lidar of the file without points in a sweep has no part; the parts of the others give every row back."""
+    back = int(LidarID.LIDAR_BACK)
+    xyz, features = _three_lidar_sweep()
+    codecs = {TOP: "ipc_zstd", FRONT: "draco", back: "ipc_lz4"}
+    without_front = features[IDS] != FRONT
+    values = {key: value[without_front] for key, value in features.items()}
+    blob = encode_point_cloud_per_lidar(xyz[without_front], values, codecs, "kedec", sensor_poses=POSES)
+    head = msgpack.unpackb(blob[5:], raw=False)
+    assert [(part["codec"], part["ids"]) for part in head["parts"]] == [("ipc_zstd", [TOP]), ("ipc_lz4", [back])]
+    decoded, decoded_features = decode_point_cloud(blob)
+    np.testing.assert_array_equal(decoded, xyz[without_front])  # IPC is lossless and keeps the order.
+    for key, value in values.items():
+        np.testing.assert_array_equal(decoded_features[key], value)
+    # The other lidars without points: the plain blob of the one left.
+    only_back = features[IDS] == back
+    values = {key: value[only_back] for key, value in features.items()}
+    blob = encode_point_cloud_per_lidar(xyz[only_back], values, codecs, "kedec", sensor_poses=POSES)
+    assert blob == encode_point_cloud("ipc_lz4", xyz[only_back], values)
+
+
+def test_lidar_without_a_codec_takes_the_default_codec():
+    back = int(LidarID.LIDAR_BACK)
+    xyz, features = _three_lidar_sweep()
+    blob = encode_point_cloud_per_lidar(xyz, features, {TOP: "ipc_zstd", FRONT: "ipc_zstd"}, "ipc_lz4")
+    head = msgpack.unpackb(blob[5:], raw=False)
+    assert [(part["codec"], part["ids"]) for part in head["parts"]] == [("ipc_zstd", [TOP, FRONT]), ("ipc_lz4", [back])]
+    decoded, decoded_features = decode_point_cloud(blob)
+    np.testing.assert_array_equal(decoded, xyz)
+    np.testing.assert_array_equal(decoded_features["row"], features["row"])
+
+
+def test_smallest_with_one_candidate_and_a_lidar_without_points():
+    """A lidar of "smallest" with one candidate takes that codec; one without points in the sweep is left out."""
+    back = int(LidarID.LIDAR_BACK)
+    xyz, features = mixed_sweep()
+    codecs = {TOP: "ipc_zstd", FRONT: SMALLEST, back: SMALLEST}
+    blob = encode_point_cloud_per_lidar(xyz, features, codecs, "ipc_zstd", candidates=("kedec",))
+    head = msgpack.unpackb(blob[5:], raw=False)
+    assert [(part["codec"], part["ids"]) for part in head["parts"]] == [("ipc_zstd", [TOP]), ("kedec", [FRONT])]
+    _, decoded_features = decode_point_cloud(blob)
+    top = features[IDS] == TOP
+    np.testing.assert_array_equal(decoded_features["row"][top], features["row"][top])
+
+
+def test_writer_of_a_merged_file_with_a_lidar_without_points(tmp_path: Path):
+    """The description lists the codec of every lidar of the file, also of one without points in the sweep."""
+    metadata = LidarMergedMetadata(
+        lidar_metadata_dict={
+            LidarID.LIDAR_TOP: metadata_of(LidarID.LIDAR_TOP, SPINNING),
+            LidarID.LIDAR_FRONT: metadata_of(LidarID.LIDAR_FRONT, RASTER),
+            LidarID.LIDAR_BACK: metadata_of(LidarID.LIDAR_BACK, RASTER),
+        }
+    )
+    xyz, features = mixed_sweep()
+    merged, by_lidar, blob, description = write_and_read(
+        tmp_path,
+        metadata,
+        xyz,
+        features,
+        lidar_codec="kedec",
+        lidar_codec_spinning="ipc_zstd",
+        lidar_codec_nonspinning=SMALLEST,
+    )
+    assert description["lidar_codecs"] == {"LIDAR_TOP": "ipc_zstd", "LIDAR_FRONT": SMALLEST, "LIDAR_BACK": SMALLEST}
+    assert len(merged.point_cloud_3d) == len(xyz)
+    assert len(by_lidar[int(LidarID.LIDAR_BACK)].point_cloud_3d) == 0
+    top = features[IDS] == TOP
+    np.testing.assert_array_equal(by_lidar[TOP].point_cloud_3d, xyz[top])
+
+
+@pytest.mark.xfail(
+    reason="kedec drops points that are not finite, so the decoder of the per-lidar blob raises ValueError: the "
+    "sweep is written, but cannot be read",
+    raises=ValueError,
+    strict=True,
+)
+def test_kedec_part_with_a_point_that_is_not_finite():
+    """kedec does not store points that are not finite (a plain kedec blob decodes without them). In a per-lidar blob
+    the decoded sweep should still have every row."""
+    xyz, features = mixed_sweep()
+    front_rows = np.flatnonzero(features[IDS] == FRONT)
+    xyz[front_rows[0]] = np.nan
+    blob = encode_point_cloud_per_lidar(xyz, features, {TOP: "ipc_zstd", FRONT: "kedec"}, "kedec", sensor_poses=POSES)
+    decoded, decoded_features = decode_point_cloud(blob)
+    assert len(decoded) == len(xyz)
+    np.testing.assert_array_equal(decoded_features[IDS], features[IDS])
