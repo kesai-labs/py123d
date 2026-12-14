@@ -8,7 +8,7 @@ import viser
 
 from py123d.datatypes.sensors.base_camera import CameraID
 from py123d.visualization.viser.elements.base_element import ElementContext
-from py123d.visualization.viser.utils.display_isp import apply_display_isp
+from py123d.visualization.viser.utils.display_isp import display_image
 
 logger = logging.getLogger(__name__)
 
@@ -176,10 +176,9 @@ class CameraStripController:
         images = []
         for label, cam_id in self._enabled_slots():
             camera = self._context.scene.get_camera_at_iteration(iteration, cam_id, scale=self._config.image_scale)
-            image = camera.rgb_image if camera is not None else None
+            image = display_image(camera) if camera is not None else None
             if image is None:
                 continue
-            image = apply_display_isp(image, getattr(camera.metadata, "isp", None))
             images.append((label, image))
         return images
 
