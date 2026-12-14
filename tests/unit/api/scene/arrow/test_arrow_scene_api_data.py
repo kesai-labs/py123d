@@ -584,7 +584,7 @@ class TestCameraConvenienceMethods:
         log_dir, scene_meta, _, _ = camera_log
         api = ArrowSceneAPI(log_dir, scene_meta)
         calls = []
-        monkeypatch.setattr(api, "get_modality_at_timestamp", lambda **kwargs: calls.append(kwargs))
+        monkeypatch.setattr(ArrowSceneAPI, "get_modality_at_timestamp", lambda self, **kwargs: calls.append(kwargs))
         api.get_lidar_at_timestamp(Timestamp.from_us(0), LidarID.LIDAR_TOP, criteria="exact")
         assert calls[0]["modality_id"] == LidarID.LIDAR_MERGED
         assert calls[0]["lidar_id"] == LidarID.LIDAR_TOP
