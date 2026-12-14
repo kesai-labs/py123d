@@ -671,6 +671,7 @@ def _get_nureasoning_lidar_merged_metadata() -> LidarMergedMetadata:
             lidar_name=lidar_id.serialize(),
             lidar_id=lidar_id,
             lidar_to_imu_se3=PoseSE3.identity(),
+            extrinsic_is_known=False,
         )
         for lidar_id in NUREASONING_LIDAR_DICT.values()
     }

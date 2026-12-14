@@ -185,6 +185,7 @@ Dataset Issues
 * **Ego Vehicle:** The vehicle parameters from the VW station wagon are partially estimated and may be subject to inaccuracies.
 * **Map:** The ground primitives in KITTI-360 only cover surfaces, e.g. of the road, but not lane-level information. Drivable areas, road edges, walkways, driveways are included.
 * **Bounding Boxes:** Bounding boxes in KITTI-360 annotated globally. We therefore determine which boxes are visible in each frame on the number of Lidar points contained in the box.
+* **Lidar:** The sweeps are not motion compensated and carry no time per point. At speed, static objects are displaced by up to half a sweep (50 ms) of ego motion: not at all straight ahead, most behind the vehicle (about 0.5 m at 10 m/s). :func:`~py123d.api.scene.arrow.lidar_sweeps.read_lidar_sweep` does not correct this, see :ref:`lidar-sweeps`.
 
 
 Citation
