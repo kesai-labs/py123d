@@ -246,7 +246,7 @@ class GriffinLogParser(BaseLogParser):
         return camera_metadata
 
     def _build_lidar_merged_metadata(self) -> LidarMergedMetadata:
-        """Build the merged-LiDAR metadata for the single ego-frame top LiDAR."""
+        """Build the merged-LiDAR metadata for the single top LiDAR (its points are moved to the ego frame on load)."""
         return LidarMergedMetadata(
             {
                 LidarID.LIDAR_TOP: LidarMetadata(
@@ -321,7 +321,7 @@ class GriffinLogParser(BaseLogParser):
     def _extract_lidar(
         self, frame: str, timestamp: Timestamp, lidar_merged_metadata: LidarMergedMetadata
     ) -> ParsedLidar:
-        """Reference the ego-frame ``.ply`` LiDAR sweep for a frame."""
+        """Reference the ``.ply`` LiDAR sweep for a frame (stored in the lidar frame)."""
         relative_path = self._release_rel / "vehicle-side" / "lidar" / "lidar_top" / f"{frame}.ply"
         absolute_path = self._griffin_data_root / relative_path
         assert absolute_path.exists(), f"Griffin LiDAR file does not exist: {absolute_path}"

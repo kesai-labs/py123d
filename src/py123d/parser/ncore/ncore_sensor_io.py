@@ -5,7 +5,7 @@ archive. Each frame is keyed by its end-of-frame timestamp (microseconds) and co
 ray bundle (direction + per-ray timestamp) plus per-return data (distance_m, intensity,
 valid mask). We decode one frame (the first return only), mask out invalid rays, convert
 to 3D points in sensor frame, and transform into the ego/rig frame. Where the frame stores the per-ray
-``model_element`` (beam index 0..127 and column index 0..3598, as in PhysicalAI-AV), they are kept as the
+``model_element`` (beam index 0..127 and column index 0..3599, as in PhysicalAI-AV), they are kept as the
 features CHANNEL and COLUMN, which place every point on the beam-column grid of the sensor.
 
 The loader is invoked lazily from :func:`py123d.common.io.lidar.path_lidar_io.load_point_cloud_data_from_path`

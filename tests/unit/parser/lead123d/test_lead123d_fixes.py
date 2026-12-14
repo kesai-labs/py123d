@@ -64,3 +64,13 @@ def test_fix_lidar_metadata_of_logs(tmp_path):
     assert metadata.lidar_model is not None
     assert reader.read_all().replace_schema_metadata(None).equals(table)
     assert fix_lidar_metadata_of_logs(tmp_path) == []
+
+
+def test_a_broken_log_does_not_stop_the_others(tmp_path):
+    """A lidar file that cannot be read is skipped with a warning; the other logs are still corrected."""
+    broken = tmp_path / "carla_train" / "Town01_broken"
+    broken.mkdir(parents=True)
+    (broken / LEAD123D_LIDAR_FILE).write_bytes(b"not an arrow file")
+    _write_log(tmp_path / "carla_train" / "Town02_log", _lead_metadata())
+    assert fix_lidar_metadata_of_logs(tmp_path) == ["Town02_log"]
+    assert not list(tmp_path.rglob("*.tmp"))

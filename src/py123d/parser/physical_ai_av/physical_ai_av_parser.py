@@ -614,7 +614,7 @@ def _get_lidar_metadata(data_root: Path, clip_id: str, chunk: int) -> LidarMerge
 
 
 def _load_lidar_row_elevations(data_root: Path, clip_id: str, chunk: int) -> Optional[List[float]]:
-    """Returns the row elevations (radians) of the roof lidar of a clip from ``calibration/lidar_intrinsics``.
+    """Returns the row elevations (radians) of the roof lidar of a clip from ``calibration/lidar_intrinsics.offline``.
 
     The release ships the lidar intrinsics as ``lidar_intrinsics.offline`` (some layouts also without the suffix). Every
     row holds a ``row-offset-spinning`` model as JSON, with ``row_elevations_rad`` for the 128 rows.

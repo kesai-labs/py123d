@@ -35,6 +35,7 @@ from py123d.parser.kitscenes.kitscenes_constants import (
     FRAME_INDEX_WIDTH,
     KITSCENES_EGO_STATE_SE3_METADATA,
     KITSCENES_LIDAR_MODELS,
+    KITSCENES_OT128_WIDTHS,
     KITSCENES_SPLITS,
     KITSCENES_TOP_LIDAR_MODEL_OT128,
     KITSCENES_TOP_LIDAR_MODEL_VLS128,
@@ -320,7 +321,11 @@ def _get_kitscenes_lidar_model(scene_dir: Path, lidar_name: str) -> Optional[Lid
     if first_file is None:
         return None
     width = int((pq.read_schema(first_file).metadata or {}).get(b"pcl_width", b"0"))
-    return KITSCENES_TOP_LIDAR_MODEL_VLS128 if width == KITSCENES_VLS128_COLUMNS else KITSCENES_TOP_LIDAR_MODEL_OT128
+    if width == KITSCENES_VLS128_COLUMNS:
+        return KITSCENES_TOP_LIDAR_MODEL_VLS128
+    if width in KITSCENES_OT128_WIDTHS:
+        return KITSCENES_TOP_LIDAR_MODEL_OT128
+    return None  # An unknown layout: no lidar model rather than a wrong one.
 
 
 def _infer_location(map_origin_path: Path) -> Optional[str]:

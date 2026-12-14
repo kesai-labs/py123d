@@ -184,8 +184,8 @@ def load_wod_perception_point_cloud_data_from_frame(
         point_cloud_3d = all_lidar_data[:, 3:6]  # Extract XYZ from the concatenated Lidar data.
         point_cloud_features = {
             LidarFeature.RANGE.serialize(): all_lidar_data[:, 0].astype(np.float32),
-            # Waymo's intensity is mostly in [0, 1], but about 1% of the points are above 1 (up to 10^4). They are
-            # clipped to 255, as a plain cast to uint8 would wrap them around.
+            # Waymo's intensity is mostly in [0, 1], but 0.2 to 1.2% of the points are above 1 (up to about 3.7e4,
+            # retroreflectors). They are clipped to 255, as a plain cast to uint8 would wrap them around.
             LidarFeature.INTENSITY.serialize(): np.clip(all_lidar_data[:, 1] * 255, 0, 255).astype(np.uint8),
             LidarFeature.ELONGATION.serialize(): all_lidar_data[:, 2].astype(np.float32),
             LidarFeature.IDS.serialize(): lidar_ids,

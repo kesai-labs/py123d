@@ -116,7 +116,11 @@ def fix_lidar_metadata_of_logs(logs_root: Path) -> List[str]:
     """
     changed = []
     for path in sorted(Path(logs_root).rglob(LEAD123D_LIDAR_FILE)):
-        if fix_lidar_metadata_of_log(path.parent):
-            changed.append(path.parent.name)
+        try:
+            if fix_lidar_metadata_of_log(path.parent):
+                changed.append(path.parent.name)
+        except Exception as error:  # One broken log must not stop the others.
+            logger.warning("lead123d: could not correct the lidar metadata of %s: %s", path.parent, error)
+            path.with_suffix(".arrow.tmp").unlink(missing_ok=True)
     logger.info("lead123d: corrected the lidar metadata of %d logs in %s", len(changed), logs_root)
     return changed

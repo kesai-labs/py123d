@@ -80,8 +80,8 @@ GRIFFIN_VEHICLE_CAMERA_MAPPING: Dict[str, CameraID] = {
 GRIFFIN_CAMERA_WIDTH: int = 1920
 GRIFFIN_CAMERA_HEIGHT: int = 1080
 
-# Griffin LiDAR points are stored pre-merged in the ego frame; we model them as a
-# single merged top LiDAR. The on-disk calibration/sensor name is ``lidar_top``.
+# Griffin LiDAR points are stored in the frame of the lidar (the loader moves them to the ego frame); we model
+# them as a single merged top LiDAR. The on-disk calibration/sensor name is ``lidar_top``.
 GRIFFIN_LIDAR_SENSOR_NAME: str = "lidar_top"
 
 # LiDAR sweep period: 80-beam sensor at 10 Hz. Griffin frame ids are 6-digit,

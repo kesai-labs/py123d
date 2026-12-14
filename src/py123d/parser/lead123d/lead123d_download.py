@@ -236,12 +236,23 @@ class Lead123dDownloader(BaseDownloader):
 
         _, snapshot_download = _require_hf_hub()
         self.output_dir.mkdir(parents=True, exist_ok=True)
+        ignore_patterns = None
+        if self.fix_lidar_metadata:
+            from py123d.parser.lead123d.lead123d_fixes import LEAD123D_LIDAR_FILE
+
+            # The fix below rewrites the lidar files, so the hub would see the ones already here as outdated and
+            # download them again. Leave them out.
+            logs_dir = self.output_dir / LEAD123D_LOGS_PREFIX
+            ignore_patterns = [
+                path.relative_to(self.output_dir).as_posix() for path in logs_dir.glob(f"*/*/{LEAD123D_LIDAR_FILE}")
+            ] or None
         snapshot_download(
             repo_id=LEAD123D_REPO_ID,
             repo_type=LEAD123D_REPO_TYPE,
             revision=self.revision,
             local_dir=str(self.output_dir),
             allow_patterns=allow_patterns,
+            ignore_patterns=ignore_patterns,
             token=self.hf_token,
             max_workers=self.max_workers,
         )

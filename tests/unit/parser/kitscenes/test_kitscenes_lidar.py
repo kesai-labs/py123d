@@ -102,3 +102,7 @@ def test_roof_lidar_model_follows_the_scene(tmp_path):
     assert model.model_name == "Hesai OT128" and model.num_lasers == 128
     assert model.scan_pattern == LidarScanPattern.SPINNING
     assert _get_kitscenes_lidar_model(vls_scene, "lidar_front").scan_pattern == LidarScanPattern.RASTER
+    # A layout that is neither: no lidar model rather than a wrong one.
+    odd_scene = tmp_path / "odd"
+    _write_sweep(odd_scene, "lidar_top", np.repeat(np.arange(2), 1000), np.zeros(2000), 1000, 2, np.ones(2000, bool))
+    assert _get_kitscenes_lidar_model(odd_scene, "lidar_top") is None

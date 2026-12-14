@@ -42,13 +42,14 @@ The codec of a lidar is, in this order:
 ``smallest`` codes every sweep of such a lidar with ``lidar_codec`` and with ``lidar_codec_spinning`` and keeps the
 smaller blob. Spindle stores a lidar whose lidar model does not spin on its grid of the bound at once (or with a
 configuration shipped for it), without fitting a configuration, which would take seconds per sweep and lose to the
-grid. A lidar without a lidar model may spin: Spindle tries its configurations on it. The parser of a dataset states the
-lidar model once:
+grid. A lidar without a lidar model may spin: Spindle tries its configurations on it. A lidar model with the scan
+pattern ``UNKNOWN`` counts as one that does not spin (e.g. the pseudo lidar of ROADWork4D). The parser of a dataset
+states the lidar model once:
 
 .. code-block:: python
 
   LidarMetadata(
-      lidar_name="LIDAR_TOP",
+      lidar_name="lidar_top",
       lidar_id=LidarID.LIDAR_TOP,
       lidar_to_imu_se3=lidar_to_imu_se3,
       lidar_model=LidarModel(model_name="Velodyne HDL-32E", scan_pattern=LidarScanPattern.SPINNING),
@@ -83,102 +84,85 @@ Spindle's Numba functions (about 30 s, cached on disk).
 Bits per point
 --------------
 
-Measured on sweeps of every dataset of 123D, every point within 2 cm (Dec. 11, 2026). "123D" is the lidar codec of the
-dataset configuration (LAZ where a dataset keeps its lidar in the original files). The mean is weighted by points.
+Measured on held-out logs of every dataset of 123D with ``codec=spindle`` (Dec. 13, 2026), every Spindle point within
+2 cm. "123D" is the lidar codec of the dataset configuration (LAZ where a dataset keeps its lidar in the original
+files). The mean is weighted by points.
 
 .. list-table::
    :header-rows: 1
 
    * - Dataset
-     - Sweeps
      - 123D (codec)
      - kedec
-     - Spindle
+     - ``codec=spindle``
    * - Argoverse 2
-     - 30
      - 56.1 (ipc_zstd)
      - 17.6
      - **14.2**
    * - CARLA (LEAD)
-     - 30
-     - 15.2 (LAZ)
-     - 18.0
-     - **7.6**
+     - 15.1 (LAZ)
+     - 18.4
+     - **7.7**
    * - Griffin
-     - 15
-     - 47.9 (LAZ)
-     - 47.6
+     - 34.8 (LAZ)
+     - 33.0
      - **12.1**
    * - KITScenes (7 lidars)
-     - 105
      - 101.8 (ipc_lz4)
      - 28.8
-     - **14.8**
+     - **15.3**
    * - KITTI-360
-     - 36
      - 17.3 (LAZ)
      - 15.9
      - **6.8**
+   * - NCore
+     - 41.2 (LAZ)
+     - 8.2
+     - **4.8**
    * - nuPlan
-     - 9
-     - 35.4 (LAZ)
-     - 24.9
-     - **21.3**
+     - 35.2 (LAZ)
+     - 25.5
+     - **9.1**
    * - nuReasoning
-     - 10
-     - 33.0 (LAZ)
-     - 25.0
-     - **21.9**
+     - 46.5 (LAZ)
+     - 34.8
+     - **22.9**
    * - nuScenes
-     - 30
      - 29.3 (LAZ)
      - 13.7
      - **5.5**
    * - ONCE
-     - 30
      - 29.2 (LAZ)
      - 6.8
      - **5.2**
    * - PandaSet (2 lidars)
-     - 30
      - 40.1 (LAZ)
-     - 17.7
-     - **15.8**
+     - 20.3
+     - **18.1**
    * - PhysicalAI-AV
-     - 10
      - 43.2 (LAZ)
      - 8.3
-     - **5.1**
+     - **4.9**
    * - TruckDrive, Ouster lidars
-     - 15
-     - 200.4 (ipc_lz4)
-     - 14.6
-     - **12.2**
+     - 26.1 to 28.8 (LAZ)
+     - 11.3 to 13.0
+     - **5.1**
    * - Waymo (5 lidars)
-     - 30
-     - 47.1 (LAZ)
-     - 43.2
-     - **26.5**
+     - 47.6 (LAZ)
+     - 40.9
+     - **10.6**
    * - ZOD (3 lidars)
-     - 20
      - 50.0 (LAZ)
      - 16.9
-     - **13.4**
+     - **13.1**
 
-The Spindle column codes every lidar of a dataset with Spindle. Converted with ``codec=spindle`` (Dec. 13, 40 sweeps
-of one PandaSet log, 15 sweeps of five KITScenes logs, 76 sweeps of one TruckDrive log), the lidars that do not spin
-keep the smaller of kedec and Spindle's grid:
+The lidars that do not spin keep the smaller of kedec and Spindle's grid. In PandaSet, kedec won every sweep of the
+PandarGT (24.4). In KITScenes, Spindle's grid won every sweep of the four raster lidars (21.8 to 26.3, kedec 42.6 to
+44.5). The Aeva lidars of TruckDrive stay with kedec.
 
-- PandaSet 18.1 (kedec alone 20.3): Pandar64 14.2 with Spindle, PandarGT 24.4 with kedec (kedec won every sweep).
-- KITScenes 15.3 (kedec alone 28.8): top lidar 9.4 and corner lidars 3.6 to 3.9 with Spindle, the four raster lidars
-  21.8 to 26.3 on Spindle's grid (kedec 42.6 to 44.5; the grid won every sweep).
-- TruckDrive 12.6 (kedec alone 15.5): two Ouster lidars 4.9 and 11.1 with Spindle, the Aeva lidars 16.0 with kedec
-  (Spindle's grid 23 to 24; kedec won every sweep).
-
-Keeping the smaller blob costs encoding time: a sweep of a lidar that does not spin is coded twice. On the grid this
-takes 0.3 to 0.7 s per sweep, against 0.1 to 0.3 s for kedec. Over these logs, ``codec=spindle`` encoded the lidars in
-3.5 to 4.4 times the time of kedec. NCore spins, but Spindle loses there (23.2, kedec 17.0) since 123D does not keep
-its laser index.
+Keeping the smaller blob costs encoding time, since a sweep of a lidar that does not spin is coded twice. On the grid
+this takes 0.3 to 0.7 s per sweep, against 0.1 to 0.3 s for kedec. Over these logs, ``codec=spindle`` encoded the lidars
+in 3.5 to 4.4 times the time of kedec.
 
 
 Converting and transcoding
