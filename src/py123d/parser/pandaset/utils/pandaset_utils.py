@@ -72,14 +72,13 @@ def rotate_pandaset_pose_to_iso_coordinates(pose: PoseSE3) -> PoseSE3:
     :param pose: The input pose in PandaSet body-frame convention.
     :return: The pose with ISO 8855 body-frame convention.
     """
-    F = np.array(
+    F = np.column_stack(  # the new axes in the old ones
         [
-            [0.0, -1.0, 0.0],  # new X = old Y (forward)
-            [1.0, 0.0, 0.0],  # new Y = old -X (left)
+            [0.0, 1.0, 0.0],  # new X = old Y (forward)
+            [-1.0, 0.0, 0.0],  # new Y = old -X (left)
             [0.0, 0.0, 1.0],  # new Z = old Z (up)
-        ],
-        dtype=np.float64,
-    ).T
+        ]
+    ).astype(np.float64)
     transformation_matrix = pose.transformation_matrix.copy()
     transformation_matrix[0:3, 0:3] @= F
 
