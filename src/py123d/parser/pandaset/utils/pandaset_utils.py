@@ -66,6 +66,7 @@ def rotate_pandaset_pose_to_iso_coordinates(pose: PoseSE3) -> PoseSE3:
 
     This right-multiplies the rotation by the coordinate frame change matrix,
     converting the body-frame axes while leaving the global-frame position unchanged.
+    The columns of that matrix are the new body axes, written in the old body frame.
 
     Reference: https://arxiv.org/pdf/2112.12610.pdf
 
@@ -74,8 +75,8 @@ def rotate_pandaset_pose_to_iso_coordinates(pose: PoseSE3) -> PoseSE3:
     """
     F = np.array(
         [
-            [0.0, -1.0, 0.0],  # new X = old Y (forward)
-            [1.0, 0.0, 0.0],  # new Y = old -X (left)
+            [0.0, 1.0, 0.0],  # new X = old Y (forward)
+            [-1.0, 0.0, 0.0],  # new Y = old -X (left)
             [0.0, 0.0, 1.0],  # new Z = old Z (up)
         ],
         dtype=np.float64,
