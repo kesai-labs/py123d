@@ -10,6 +10,7 @@ from py123d.datatypes.sensors.lidar import LidarFeature, LidarScanPattern
 from py123d.parser.kitscenes.kitscenes_parser import _get_kitscenes_lidar_model
 from py123d.parser.kitscenes.kitscenes_sensor_io import (
     _organized_cloud_columns,
+    load_kitscenes_lidar_timestamps_us,
     load_kitscenes_point_cloud_data_from_path,
 )
 
@@ -83,6 +84,27 @@ def test_loader_keeps_column_and_return_of_a_corner_lidar(tmp_path):
     assert features[LidarFeature.CHANNEL.serialize()].tolist() == [0, 1, 0, 0, 1, 0, 1]
     assert features[LidarFeature.COLUMN.serialize()].tolist() == [0, 0, 0, 1, 1, 1, 1]
     assert features[LidarFeature.RETURN_INDEX.serialize()].tolist() == [0, 0, 1, 0, 0, 1, 1]
+
+
+def test_loader_drops_second_returns_that_repeat_the_first(tmp_path):
+    """A Hesai lidar repeats the first return as the second return of a firing with one echo; the copy is dropped, a
+    real second echo is kept."""
+    ring = np.array([0, 1, 0, 1, 0, 1, 0, 1])
+    second = np.array([0, 0, 1, 1, 0, 0, 1, 1]) << 8
+    path = _write_sweep(tmp_path, "lidar_corner_left", ring, second, 4, 2, np.ones(8, dtype=bool))
+    table = pq.read_table(path)
+    columns = {name: table.column(name).to_numpy().copy() for name in table.column_names}
+    # Firing 0: both second returns repeat their first return. Firing 1: ring 0 has a second echo, ring 1 repeats.
+    for copy_row, first_row in [(2, 0), (3, 1), (7, 5)]:
+        for name in ("x", "y", "z", "reflectivity", "timestamp"):
+            columns[name][copy_row] = columns[name][first_row]
+    pq.write_table(pa.table(columns).replace_schema_metadata(table.schema.metadata), path)
+    xyz, features = load_kitscenes_point_cloud_data_from_path(path)
+    assert len(xyz) == 5
+    assert features[LidarFeature.CHANNEL.serialize()].tolist() == [0, 1, 0, 1, 0]
+    assert features[LidarFeature.COLUMN.serialize()].tolist() == [0, 0, 1, 1, 1]
+    assert features[LidarFeature.RETURN_INDEX.serialize()].tolist() == [0, 0, 0, 0, 1]
+    assert len(load_kitscenes_lidar_timestamps_us(path)) == 5
 
 
 def test_loader_of_the_vls128_has_no_return(tmp_path):
