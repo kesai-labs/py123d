@@ -499,8 +499,9 @@ def _get_kitti360_lidar_merged_metadata(kitti360_folders: Dict[str, Path]) -> Li
             lidar_name=KITTI360_LIDAR_NAME,
             lidar_id=LidarID.LIDAR_TOP,
             lidar_to_imu_se3=extrinsic_pose_se3,
-            # The raw scans carry no time per point and cannot be compensated: they are taken as given in the one
-            # pose of their frame, on their sync row.
+            # The raw scans carry no time per point and are not compensated: they are taken as given in the one pose of
+            # their frame, on their sync row. Only the points straight ahead are measured at that time; those behind
+            # the vehicle up to 50 ms before or after it.
             points_posed_at=LidarPointsPosedAt.SYNC_EGO_STATE,
         ),
     }

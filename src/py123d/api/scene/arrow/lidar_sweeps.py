@@ -37,6 +37,8 @@ from py123d.parser.zod.utils.zod_constants import ZOD_LIDAR_SWEEP_PERIOD_US
 #: a sweep's sync row (the ego pose its lidar_pc row names) lies up to 5.5 ms from the sweep's start, and the points
 #: follow the pose at the start: registering consecutive sweeps placed with the poses at their starts leaves no
 #: residual that follows the ego states' offsets (slope 0.001 +- 0.008, 0: start, 1: ego state; 193 pairs, 9 logs).
+#: That does not show an offset common to all sweeps. Sweeps at different speeds and while turning do: nuPlan's points
+#: lie 29 ms (21..36, 56 logs) and 19 ms (12..31, 40 logs) after the start, which is not corrected here (14 Dec 2026).
 POINTS_POSED_AT_BY_DATASET: Dict[str, LidarPointsPosedAt] = {
     "av2-sensor": LidarPointsPosedAt.SWEEP_START,
     "kitti360": LidarPointsPosedAt.SYNC_EGO_STATE,
@@ -72,7 +74,7 @@ BOX_TIME_TOLERANCE_US = 1_000
 
 @dataclass(frozen=True)
 class LidarSweep:
-    """One LiDAR sweep, motion-compensated to its end."""
+    """One LiDAR sweep, motion-compensated to its end (KITTI-360: not within the sweep, see :func:`read_lidar_sweep`)."""
 
     xyz: npt.NDArray[np.float64]
     """``[n, 3]`` the points in the IMU frame at ``end_us``."""
@@ -107,6 +109,10 @@ def read_lidar_sweep(
     the sweep's sync row, at the sweep's start or end, or at its own capture time) and brought back into the IMU frame
     at the sweep's end. Up to ``MAX_POSE_EXTRAPOLATION_US`` outside the pose track its motion is continued. With a
     single pose the rig is taken to stand still, which still places the points of a whole sweep stored in that pose.
+
+    KITTI-360 gives its sweeps uncompensated and without a time per point. They are placed as a whole, with the pose in
+    the middle of the sweep, and stay distorted by the ego motion during the sweep: by nothing straight ahead and by up
+    to 50 ms of it behind the vehicle (about 0.5 m at 10 m/s).
 
     :param log_dir: The log directory.
     :param index: The row of the sweep in the LiDAR's table.
