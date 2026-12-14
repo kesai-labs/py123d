@@ -14,6 +14,7 @@ import numpy as np
 import pytest
 
 from py123d.api.scene.arrow.arrow_log_writer import ArrowLogWriter, SyncConfig
+from py123d.api.scene.arrow.arrow_scene_api import ArrowSceneAPI
 from py123d.api.scene.arrow.lidar_sweeps import (
     LidarSweep,
     box_detection_sweeps,
@@ -327,7 +328,8 @@ class TestSweepsOffTheSyncTable:
     def test_nuscenes(self, tmp_path: Path, stated):
         """Sweeps at 20 Hz with their points in the pose at their end, stored with a start 50 ms before it, and a sync
         row per 2 Hz keyframe that takes the last sweep that starts by then. The sweep after the second keyframe ends
-        49.9 ms later and so starts 0.1 ms before it: the sync row holds that sweep, not the keyframe's own."""
+        49.9 ms later and so starts 0.1 ms before it: where the log does not state that the points are in the pose at the
+        end, the sync row holds that sweep, not the keyframe's own."""
         ends_us = [100_000 + 50_000 * i for i in range(11)] + [649_900, 700_000]
         log_dir = _write_async_log(
             tmp_path,
@@ -343,6 +345,29 @@ class TestSweepsOffTheSyncTable:
             np.testing.assert_allclose(sweep.imu_to_global_at_end, _pose_matrix(end_us), atol=1e-9)
             np.testing.assert_allclose(_in_world(sweep), WORLD_POINTS, atol=1e-4)
         np.testing.assert_array_equal(box_detection_sweeps(log_dir), [0, 10])
+
+    @pytest.mark.parametrize("dataset", ["nuplan", "nuscenes"])
+    @pytest.mark.parametrize(
+        "direction",
+        [{"direction": "forward"}, {"direction": "backward"}, {"direction_overrides": {"lidar": "nearest"}}],
+        ids=["forward", "backward", "nearest"],
+    )
+    def test_the_sync_table_takes_the_sweep_that_ends_at_the_boxes(self, tmp_path: Path, dataset: str, direction: dict):
+        """Sweeps at 20 Hz with their points in the pose at their end, and the boxes of every second one. The next sweep
+        starts about where a sweep ends, 0.1 ms before or after it, and must not take its place."""
+        ends_us = [100_000, 149_900, 200_000, 250_100, 300_000, 349_900, 400_000]
+        log_dir = _write_async_log(
+            tmp_path,
+            dataset,
+            _merged(points_posed_at=SWEEP_END),
+            [(end - 50_000, end) for end in ends_us],
+            pose_times_us=ends_us,
+            box_times_us=ends_us[::2],
+            sync_config=SyncConfig(reference_column="box_detections_se3.timestamp_us", **direction),
+        )
+        scene = ArrowSceneAPI(log_dir)
+        sweep_ends_us = [scene.get_lidar_at_iteration(i, "lidar_merged").timestamp_end.time_us for i in range(4)]
+        assert sweep_ends_us == ends_us[::2]
 
     @pytest.mark.parametrize("stated", [None, SWEEP_START])
     def test_av2_with_every_second_sweep_in_the_sync_table(self, tmp_path: Path, stated):
@@ -375,6 +400,47 @@ class TestSweepsOffTheSyncTable:
         np.testing.assert_array_equal(box_detection_sweeps(log_dir), [0, -1])
 
 
+class TestNuplanSweepTimes:
+    """nuPlan's time stamp is the end of a sweep, whose points are in the pose at that time. Logs converted before the
+    parser knew that hold it as the sweep's start, and an end 50 ms after it."""
+
+    STAMPS_US = [100_000, 149_900, 200_000, 250_100]
+
+    def _write(self, tmp_path: Path, stated, start_after_stamp_us: int) -> Path:
+        starts_us = [stamp + start_after_stamp_us for stamp in self.STAMPS_US]
+        return _write_async_log(
+            tmp_path,
+            "nuplan",
+            _merged(points_posed_at=stated),
+            [(start, start + 50_000) for start in starts_us],
+            pose_times_us=self.STAMPS_US,
+            box_times_us=self.STAMPS_US,
+            sync_config=SyncConfig(reference_column="box_detections_se3.timestamp_us", direction="forward"),
+        )
+
+    @pytest.mark.parametrize(
+        "stated, start_after_stamp_us",
+        [
+            pytest.param(None, 0, id="log converted before the fact existed"),
+            pytest.param(SWEEP_START, 0, id="log that states the sweep's start"),
+            pytest.param(SWEEP_END, -50_000, id="log converted now"),
+        ],
+    )
+    def test_a_sweep_ends_at_its_time_stamp(self, tmp_path: Path, stated, start_after_stamp_us: int):
+        log_dir = self._write(tmp_path, stated, start_after_stamp_us)
+        for index, stamp_us in enumerate(self.STAMPS_US):
+            sweep = read_lidar_sweep(log_dir, index)
+            assert (sweep.start_us, sweep.end_us) == (stamp_us - 50_000, stamp_us)
+            np.testing.assert_allclose(sweep.imu_to_global_at_end, _pose_matrix(stamp_us), atol=1e-9)
+            np.testing.assert_allclose(sweep.xyz, _world_to_rig(WORLD_POINTS, stamp_us), atol=1e-4)
+        np.testing.assert_array_equal(box_detection_sweeps(log_dir), np.arange(len(self.STAMPS_US)))
+
+    def test_the_times_of_other_datasets_are_taken_as_stated(self, tmp_path: Path):
+        log_dir = _write_log(tmp_path, "av2-sensor", _merged(), _sweeps_posed_at_start())
+        sweep = read_lidar_sweep(log_dir, 1)
+        assert (sweep.start_us, sweep.end_us) == (_sweep_start_us(1), _sweep_start_us(1) + SWEEP_US)
+
+
 class TestFallbackByDatasetName:
     """Logs written before the storage facts carry none: the reader takes them from the dataset's name."""
 
@@ -386,10 +452,6 @@ class TestFallbackByDatasetName:
     def test_a_dataset_that_stores_compensated_sweeps(self, tmp_path: Path, dataset: str):
         """WOD under its name and the one that logs written before its rename carry."""
         log_dir = _write_log(tmp_path, dataset, _merged(), _compensated_sweeps())
-        np.testing.assert_allclose(read_lidar_sweep(log_dir, 1).xyz, _expected_at_end(1), atol=1e-4)
-
-    def test_nuplan_stores_its_sweeps_in_the_pose_at_their_start(self, tmp_path: Path):
-        log_dir = _write_log(tmp_path, "nuplan", _merged(), _sweeps_posed_at_start())
         np.testing.assert_allclose(read_lidar_sweep(log_dir, 1).xyz, _expected_at_end(1), atol=1e-4)
 
     def test_an_unknown_dataset_without_the_fact_is_refused(self, tmp_path: Path):

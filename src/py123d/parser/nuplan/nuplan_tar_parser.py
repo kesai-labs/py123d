@@ -64,13 +64,12 @@ from py123d.parser.nuplan.nuplan_parser import (
     _extract_nuplan_traffic_lights,
     _get_ideal_lidar_pc_offset,
 )
-from py123d.parser.nuplan.nuplan_sensor_io import _load_pcd_from_bytes
+from py123d.parser.nuplan.nuplan_sensor_io import _load_pcd_from_bytes, nuplan_sweep_times
 from py123d.parser.nuplan.utils.nuplan_constants import (
     NUPLAN_BOX_DETECTIONS_SE3_METADATA,
     NUPLAN_DEFAULT_DT,
     NUPLAN_EGO_STATE_SE3_METADATA,
     NUPLAN_LIDAR_DICT,
-    NUPLAN_LIDAR_SWEEP_DURATION_US,
     NUPLAN_MAP_LOCATIONS,
     NUPLAN_ROLLING_SHUTTER_S,
 )
@@ -304,7 +303,7 @@ class NuplanTarLogParser(NuplanLogParser):
                     lidar_id=lidar_type,
                     lidar_to_imu_se3=PoseSE3.identity(),  # NOTE: Lidar extrinsics are unknown in nuPlan
                     extrinsic_is_known=False,
-                    points_posed_at=LidarPointsPosedAt.SWEEP_START,  # the pose at lidar_pc.timestamp
+                    points_posed_at=LidarPointsPosedAt.SWEEP_END,  # the pose at lidar_pc.timestamp
                 )
         return LidarMergedMetadata(metadata)
 
@@ -384,9 +383,10 @@ class NuplanTarLogParser(NuplanLogParser):
             return None
 
         point_cloud_3d, point_cloud_features = _pcd_bytes_to_point_cloud(self._read_member(member))
+        timestamp, timestamp_end = nuplan_sweep_times(nuplan_lidar_pc.timestamp)
         return Lidar(
-            timestamp=Timestamp.from_us(nuplan_lidar_pc.timestamp),
-            timestamp_end=Timestamp.from_us(nuplan_lidar_pc.timestamp + NUPLAN_LIDAR_SWEEP_DURATION_US),
+            timestamp=timestamp,
+            timestamp_end=timestamp_end,
             metadata=metadata,
             point_cloud_3d=point_cloud_3d,
             point_cloud_features=point_cloud_features,
@@ -490,9 +490,10 @@ class NuplanTarLogParser(NuplanLogParser):
             if member is None:
                 continue
             point_cloud_3d, point_cloud_features = _pcd_bytes_to_point_cloud(self._read_member(member))
+            timestamp, timestamp_end = nuplan_sweep_times(row["timestamp"])
             yield Lidar(
-                timestamp=Timestamp.from_us(row["timestamp"]),
-                timestamp_end=Timestamp.from_us(row["timestamp"] + NUPLAN_LIDAR_SWEEP_DURATION_US),
+                timestamp=timestamp,
+                timestamp_end=timestamp_end,
                 metadata=modality_metadata,
                 point_cloud_3d=point_cloud_3d,
                 point_cloud_features=point_cloud_features,

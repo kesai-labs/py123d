@@ -111,11 +111,11 @@ class LidarPointsPosedAt(SerialIntEnum):
 
     SWEEP_START = 2
     """All points of a sweep at the pose at the sweep's start (:attr:`Lidar.timestamp_start`), whatever ego state its
-    sync row holds (AV2, nuPlan)."""
+    sync row holds (AV2)."""
 
     SWEEP_END = 3
     """All points of a sweep at the pose at the sweep's end (:attr:`Lidar.timestamp_end`), whatever ego state its sync
-    row holds (nuScenes)."""
+    row holds (nuScenes, nuPlan)."""
 
 
 class LidarMetadata(BaseModalityMetadata):
