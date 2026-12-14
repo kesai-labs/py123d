@@ -13,8 +13,9 @@ from typing import List, Optional, Tuple
 import numpy as np
 import pytest
 
-from py123d.api.scene.arrow.arrow_log_writer import ArrowLogWriter
+from py123d.api.scene.arrow.arrow_log_writer import ArrowLogWriter, SyncConfig
 from py123d.api.scene.arrow.lidar_sweeps import (
+    LidarSweep,
     box_detection_sweeps,
     ego_box,
     lidar_extrinsic_is_known,
@@ -42,6 +43,7 @@ from ..conftest import make_box_detections_metadata, make_log_metadata
 SYNC_EGO_STATE = LidarPointsPosedAt.SYNC_EGO_STATE
 POINT_TIME = LidarPointsPosedAt.POINT_TIME
 SWEEP_START = LidarPointsPosedAt.SWEEP_START
+SWEEP_END = LidarPointsPosedAt.SWEEP_END
 SPEED_M_S = 10.0
 YAW_RATE_RAD_S = 0.5
 SWEEP_US = 100_000
@@ -97,9 +99,11 @@ def _write_log(
     points_and_features: List[Tuple[np.ndarray, dict]],
     ego_metadata: Optional[EgoStateSE3Metadata] = None,
     box_rows_without_sweep: int = 0,
+    stated_ego_times_us: Optional[List[int]] = None,
 ) -> Path:
     """A log with one sync row per sweep (its ego state ``POSE_INTO_SWEEP_US`` into the sweep, and a box row), then
-    ``box_rows_without_sweep`` sync rows with an ego state and a box row but no sweep."""
+    ``box_rows_without_sweep`` sync rows with an ego state and a box row but no sweep. ``stated_ego_times_us`` replaces
+    the time stamps of the sweeps' ego states, not their poses (a clock that stands still)."""
     ego_metadata = ego_metadata or _ego_metadata()
     log_metadata = make_log_metadata(dataset=dataset, split=f"{dataset}_train")
     writer = ArrowLogWriter(
@@ -120,13 +124,59 @@ def _write_log(
             point_cloud_features=features,
         )
         boxes = BoxDetectionsSE3(box_detections=[], timestamp=Timestamp.from_us(pose_us), metadata=box_metadata)
-        writer.write_sync(ModalitiesSync(Timestamp.from_us(pose_us), [_ego_state(pose_us, ego_metadata), lidar, boxes]))
+        ego_state = _ego_state(pose_us, ego_metadata)
+        if stated_ego_times_us is not None:
+            stated = Timestamp.from_us(stated_ego_times_us[index])
+            ego_state = EgoStateSE3.from_imu(imu_se3=ego_state.imu_se3, metadata=ego_metadata, timestamp=stated)
+        writer.write_sync(ModalitiesSync(Timestamp.from_us(pose_us), [ego_state, lidar, boxes]))
     for extra in range(box_rows_without_sweep):
         pose_us = _sweep_start_us(len(points_and_features) + extra) + POSE_INTO_SWEEP_US
         boxes = BoxDetectionsSE3(box_detections=[], timestamp=Timestamp.from_us(pose_us), metadata=box_metadata)
         writer.write_sync(ModalitiesSync(Timestamp.from_us(pose_us), [_ego_state(pose_us, ego_metadata), boxes]))
     writer.close()
     return tmp_path / log_metadata.split / log_metadata.log_name
+
+
+def _write_async_log(
+    tmp_path: Path,
+    dataset: str,
+    lidar_metadata: LidarMergedMetadata,
+    sweep_windows_us: List[Tuple[int, int]],
+    pose_times_us: List[int],
+    box_times_us: List[int],
+    sync_config: SyncConfig,
+) -> Path:
+    """A log converted asynchronously, its sync table built from the time stamps: sweep ``i`` lasts over
+    ``sweep_windows_us[i]`` with its points in the rig pose at ``pose_times_us[i]``, where the log has an ego state."""
+    log_metadata = make_log_metadata(dataset=dataset, split=f"{dataset}_train")
+    writer = ArrowLogWriter(
+        LogWriterConfig(lidar_store_option="binary", lidar_codec="ipc", write_route=False, async_conversion=True),
+        logs_root=tmp_path,
+        sensors_root=tmp_path,
+        sync_config=sync_config,
+    )
+    writer.reset(log_metadata)
+    ego_metadata, box_metadata = _ego_metadata(), make_box_detections_metadata()
+    for time_us in pose_times_us:
+        writer.write_async(_ego_state(time_us, ego_metadata))
+    for time_us in box_times_us:
+        writer.write_async(BoxDetectionsSE3([], timestamp=Timestamp.from_us(time_us), metadata=box_metadata))
+    for (start_us, end_us), pose_us in zip(sweep_windows_us, pose_times_us):
+        writer.write_async(
+            Lidar(
+                timestamp=Timestamp.from_us(start_us),
+                timestamp_end=Timestamp.from_us(end_us),
+                metadata=lidar_metadata,
+                point_cloud_3d=_world_to_rig(WORLD_POINTS, pose_us).astype(np.float32),
+                point_cloud_features={},
+            )
+        )
+    writer.close()
+    return tmp_path / log_metadata.split / log_metadata.log_name
+
+
+def _in_world(sweep: LidarSweep) -> np.ndarray:
+    return sweep.xyz @ sweep.imu_to_global_at_end[:3, :3].T + sweep.imu_to_global_at_end[:3, 3]
 
 
 def _merged(**fields) -> LidarMergedMetadata:
@@ -202,6 +252,129 @@ class TestMotionCompensation:
             read_lidar_sweep(log_dir, 1)
 
 
+class TestPoseTrack:
+    """The poses a sweep needs where the log's ego states do not simply surround it."""
+
+    @pytest.mark.parametrize("index", [0, NUM_SWEEPS - 1])
+    @pytest.mark.parametrize("posed_at", [SYNC_EGO_STATE, POINT_TIME])
+    def test_the_first_and_last_sweep_continue_the_motion(self, tmp_path: Path, index: int, posed_at):
+        """The first sweep starts 50 ms before the first ego state, the last one ends 50 ms after the last."""
+        sweeps = _raw_sweeps() if posed_at is POINT_TIME else _compensated_sweeps()
+        sweep = read_lidar_sweep(_write_log(tmp_path, "test-dataset", _merged(points_posed_at=posed_at), sweeps), index)
+        np.testing.assert_allclose(sweep.xyz, _expected_at_end(index), atol=1e-4)
+        np.testing.assert_allclose(sweep.imu_to_global_at_end, _pose_matrix(sweep.end_us), atol=1e-9)
+
+    def test_two_poses_close_in_time_do_not_set_the_motion(self, tmp_path: Path):
+        """A rig standing still whose last pose comes 1 ms after the one before, 1 cm off: the motion is taken over at
+        least 50 ms, so that it is not continued at 10 m/s."""
+        log_dir = _write_log(tmp_path, "test-dataset", _merged(points_posed_at=POINT_TIME), _raw_sweeps())
+        poses = np.stack([PoseSE3.identity().array] * 3)
+        poses[2, 0] = 0.01
+        track = (np.array([0, 299_000, 300_000]), poses)
+        sweep = read_lidar_sweep(log_dir, NUM_SWEEPS - 1, imu_se3=track)
+        np.testing.assert_allclose(sweep.imu_to_global_at_end[:3, 3], 0, atol=0.03)
+
+    def test_poses_far_outside_the_track_are_refused(self, tmp_path: Path):
+        log_dir = _write_log(tmp_path, "test-dataset", _merged(points_posed_at=POINT_TIME), _raw_sweeps())
+        track = (np.array([0, 100_000]), np.stack([PoseSE3.identity().array] * 2))
+        with pytest.raises(ValueError, match="outside the poses"):
+            read_lidar_sweep(log_dir, NUM_SWEEPS - 1, imu_se3=track)
+
+    def test_ego_states_with_the_same_time_stamp(self, tmp_path: Path):
+        """PandaSet's log 054: the clock of the ego states stands still over several rows while the poses go on. The
+        points of each sweep are placed with the pose of their own row."""
+        stated = [50_000, 150_000, 150_000, 350_000]
+        metadata = _merged(points_posed_at=SYNC_EGO_STATE)
+        log_dir = _write_log(tmp_path, "test-dataset", metadata, _compensated_sweeps(), stated_ego_times_us=stated)
+        for index in range(NUM_SWEEPS):
+            np.testing.assert_allclose(_in_world(read_lidar_sweep(log_dir, index)), WORLD_POINTS, atol=1e-4)
+
+    def test_a_log_of_one_ego_state(self, tmp_path: Path):
+        metadata = _merged(points_posed_at=SYNC_EGO_STATE)
+        log_dir = _write_log(tmp_path, "test-dataset", metadata, _compensated_sweeps()[:1])
+        np.testing.assert_allclose(_in_world(read_lidar_sweep(log_dir, 0)), WORLD_POINTS, atol=1e-4)
+
+    def test_one_ego_state_cannot_compensate_points_stored_at_their_own_time(self, tmp_path: Path):
+        log_dir = _write_log(tmp_path, "test-dataset", _merged(points_posed_at=POINT_TIME), _raw_sweeps()[:1])
+        with pytest.raises(ValueError, match="at least two poses"):
+            read_lidar_sweep(log_dir, 0)
+
+
+class TestSweepsWithoutPoints:
+    @pytest.mark.parametrize("posed_at", list(LidarPointsPosedAt))
+    def test_a_sweep_stored_without_points(self, tmp_path: Path, posed_at):
+        sweeps = [(np.zeros((0, 3)), {})] * NUM_SWEEPS
+        sweep = read_lidar_sweep(_write_log(tmp_path, "test-dataset", _merged(points_posed_at=posed_at), sweeps), 1)
+        assert (sweep.xyz.shape, sweep.lidar_ids.shape) == ((0, 3), (0,))
+        np.testing.assert_allclose(sweep.imu_to_global_at_end, _pose_matrix(sweep.end_us), atol=1e-9)
+
+    def test_a_sweep_of_several_lidars_without_points_or_ids(self, tmp_path: Path):
+        ids = (LidarID.LIDAR_TOP, LidarID.LIDAR_FRONT)
+        metadata = LidarMergedMetadata({i: LidarMetadata(i.name, i, points_posed_at=SYNC_EGO_STATE) for i in ids})
+        log_dir = _write_log(tmp_path, "test-dataset", metadata, [(np.zeros((0, 3)), {})] * NUM_SWEEPS)
+        assert read_lidar_sweep(log_dir, 1).xyz.shape == (0, 3)
+
+    def test_a_box_around_all_points(self, tmp_path: Path):
+        log_dir = _write_log(tmp_path, "test-dataset", _merged(points_posed_at=POINT_TIME), _raw_sweeps())
+        sweep = read_lidar_sweep(log_dir, 1, ego_box=np.array([[-99.0] * 3, [99.0] * 3]))
+        assert (sweep.xyz.shape, sweep.lidar_ids.shape, sweep.timestamps_us.shape) == ((0, 3), (0,), (0,))
+
+
+class TestSweepsOffTheSyncTable:
+    """Logs converted asynchronously, whose sync table does not hold each sweep with its own ego state."""
+
+    @pytest.mark.parametrize("stated", [None, SWEEP_END])
+    def test_nuscenes(self, tmp_path: Path, stated):
+        """Sweeps at 20 Hz with their points in the pose at their end, stored with a start 50 ms before it, and a sync
+        row per 2 Hz keyframe that takes the last sweep that starts by then. The sweep after the second keyframe ends
+        49.9 ms later and so starts 0.1 ms before it: the sync row holds that sweep, not the keyframe's own."""
+        ends_us = [100_000 + 50_000 * i for i in range(11)] + [649_900, 700_000]
+        log_dir = _write_async_log(
+            tmp_path,
+            "nuscenes",
+            _merged(points_posed_at=stated),
+            [(end - 50_000, end) for end in ends_us],
+            pose_times_us=ends_us,
+            box_times_us=[ends_us[0], ends_us[10]],
+            sync_config=SyncConfig(reference_column="box_detections_se3.timestamp_us", direction="backward"),
+        )
+        for index, end_us in enumerate(ends_us):
+            sweep = read_lidar_sweep(log_dir, index)
+            np.testing.assert_allclose(sweep.imu_to_global_at_end, _pose_matrix(end_us), atol=1e-9)
+            np.testing.assert_allclose(_in_world(sweep), WORLD_POINTS, atol=1e-4)
+        np.testing.assert_array_equal(box_detection_sweeps(log_dir), [0, 10])
+
+    @pytest.mark.parametrize("stated", [None, SWEEP_START])
+    def test_av2_with_every_second_sweep_in_the_sync_table(self, tmp_path: Path, stated):
+        starts_us = [100_000 * i for i in range(6)]
+        log_dir = _write_async_log(
+            tmp_path,
+            "av2-sensor",
+            _merged(points_posed_at=stated),
+            [(start, start + 100_000) for start in starts_us],
+            pose_times_us=starts_us,
+            box_times_us=starts_us,
+            sync_config=SyncConfig(reference_column="lidar.lidar_merged.timestamp_us", target_iteration_stride=2),
+        )
+        for index in range(len(starts_us)):
+            np.testing.assert_allclose(_in_world(read_lidar_sweep(log_dir, index)), WORLD_POINTS, atol=1e-4)
+        np.testing.assert_array_equal(box_detection_sweeps(log_dir), np.arange(6))
+
+    def test_boxes_whose_sweep_is_missing(self, tmp_path: Path):
+        """The sweep at the second box row's time is not in the log: the row gets none, not the sweep before."""
+        ends_us = [100_000, 150_000, 250_000]
+        log_dir = _write_async_log(
+            tmp_path,
+            "nuscenes",
+            _merged(),
+            [(end - 50_000, end) for end in ends_us],
+            pose_times_us=ends_us,
+            box_times_us=[100_000, 200_000],
+            sync_config=SyncConfig(reference_column="box_detections_se3.timestamp_us", direction="backward"),
+        )
+        np.testing.assert_array_equal(box_detection_sweeps(log_dir), [0, -1])
+
+
 class TestFallbackByDatasetName:
     """Logs written before the storage facts carry none: the reader takes them from the dataset's name."""
 
@@ -209,8 +382,10 @@ class TestFallbackByDatasetName:
         log_dir = _write_log(tmp_path, "physical-ai-av", _merged(), _raw_sweeps())
         np.testing.assert_allclose(read_lidar_sweep(log_dir, 1).xyz, _expected_at_end(1), atol=1e-4)
 
-    def test_a_dataset_that_stores_compensated_sweeps(self, tmp_path: Path):
-        log_dir = _write_log(tmp_path, "wod-perception", _merged(), _compensated_sweeps())
+    @pytest.mark.parametrize("dataset", ["wod-perception", "wod_perception"])
+    def test_a_dataset_that_stores_compensated_sweeps(self, tmp_path: Path, dataset: str):
+        """WOD under its name and the one that logs written before its rename carry."""
+        log_dir = _write_log(tmp_path, dataset, _merged(), _compensated_sweeps())
         np.testing.assert_allclose(read_lidar_sweep(log_dir, 1).xyz, _expected_at_end(1), atol=1e-4)
 
     def test_nuplan_stores_its_sweeps_in_the_pose_at_their_start(self, tmp_path: Path):
@@ -238,8 +413,23 @@ class TestFallbackByDatasetName:
         assert lidar_extrinsic_is_known(unknown) == {LidarID.LIDAR_TOP: False}
         known = _write_log(tmp_path / "b", "test-dataset", _merged(), _compensated_sweeps())
         assert lidar_extrinsic_is_known(known) == {LidarID.LIDAR_TOP: True}
-        old_nuplan = _write_log(tmp_path / "c", "nuplan", _merged(), _compensated_sweeps())
-        assert lidar_extrinsic_is_known(old_nuplan) == {LidarID.LIDAR_TOP: False}
+
+    @pytest.mark.parametrize(
+        "dataset, unknown",
+        [
+            ("nuplan", {LidarID.LIDAR_TOP, LidarID.LIDAR_SIDE_LEFT, LidarID.LIDAR_SIDE_RIGHT}),
+            ("nureasoning", {LidarID.LIDAR_TOP, LidarID.LIDAR_SIDE_LEFT, LidarID.LIDAR_SIDE_RIGHT}),
+            ("zod", {LidarID.LIDAR_SIDE_LEFT, LidarID.LIDAR_SIDE_RIGHT}),
+            ("pandaset", set()),
+        ],
+    )
+    def test_unknown_extrinsics_of_logs_that_do_not_state_them(self, tmp_path: Path, dataset: str, unknown):
+        ids = (LidarID.LIDAR_TOP, LidarID.LIDAR_SIDE_LEFT, LidarID.LIDAR_SIDE_RIGHT)
+        metadata = LidarMergedMetadata({i: LidarMetadata(i.name, i) for i in ids})
+        point_ids = {LidarFeature.IDS.serialize(): np.full(len(WORLD_POINTS), LidarID.LIDAR_TOP, np.uint8)}
+        sweeps = [(xyz, point_ids) for xyz, _ in _compensated_sweeps()]
+        log_dir = _write_log(tmp_path, dataset, metadata, sweeps)
+        assert lidar_extrinsic_is_known(log_dir) == {i: i not in unknown for i in ids}
 
     def test_a_nuplan_log_written_with_the_old_vehicle_centre_reads_as_a_new_one(self, tmp_path: Path):
         from py123d.parser.nuplan.utils.nuplan_constants import NUPLAN_EGO_STATE_SE3_METADATA as NUPLAN_EGO
@@ -330,6 +520,12 @@ class TestBoxDetectionSweeps:
             box_rows_without_sweep=2,
         )  # fmt: skip
         np.testing.assert_array_equal(box_detection_sweeps(log_dir), [0, 1, 2, 3, -1, -1])
+
+    def test_the_log_s_fact_wins_over_the_dataset_s(self, tmp_path: Path):
+        """A nuPlan log that states its sweeps lie in the sync row's ego pose: its boxes go by the sync row too."""
+        metadata = _merged(points_posed_at=SYNC_EGO_STATE)
+        log_dir = _write_log(tmp_path, "nuplan", metadata, _compensated_sweeps())
+        np.testing.assert_array_equal(box_detection_sweeps(log_dir), [0, 1, 2, 3])
 
 
 class TestLidarMetadataFacts:

@@ -11,7 +11,7 @@ import numpy as np
 import numpy.typing as npt
 
 from py123d.datatypes.sensors.kannala_brandt_camera import KannalaBrandtCameraMetadata, KannalaBrandtDistortion
-from py123d.datatypes.sensors.lidar import LidarMergedMetadata, LidarMetadata, LidarPointsPosedAt
+from py123d.datatypes.sensors.lidar import LidarID, LidarMergedMetadata, LidarMetadata, LidarPointsPosedAt
 from py123d.datatypes.sensors.pinhole_camera import PinholeIntrinsics
 from py123d.datatypes.sensors.radar import RadarMetadata
 from py123d.geometry import BoundingBoxSE3Index, PoseSE3
@@ -72,6 +72,7 @@ def zod_lidar_merged_metadata(lidar_to_ego: npt.NDArray[np.float64]) -> LidarMer
                 lidar_to_imu_se3=lidar_to_imu_se3,
                 points_posed_at=LidarPointsPosedAt.SYNC_EGO_STATE,
                 sweep_period_us=ZOD_LIDAR_SWEEP_PERIOD_US,
+                extrinsic_is_known=lidar_id == LidarID.LIDAR_TOP,
             )
             for lidar_id, lidar_name, _, _ in ZOD_LIDAR_DIODE_RANGES
         }

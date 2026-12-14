@@ -401,8 +401,8 @@ def _get_av2_lidar_merged_metadata(source_log_path: Path) -> LidarMergedMetadata
         lidar_to_imu_se3=av2_row_dict_to_pose_se3(
             calibration_df[calibration_df["sensor_name"] == "up_lidar"].iloc[0].to_dict()
         ),
-        # a sweep is given in the ego frame of its time stamp, its sync row's
-        points_posed_at=LidarPointsPosedAt.SYNC_EGO_STATE,
+        # a sweep is given in the ego frame of its time stamp, its start
+        points_posed_at=LidarPointsPosedAt.SWEEP_START,
     )
     metadata_dict[LidarID.LIDAR_DOWN] = LidarMetadata(
         lidar_name="down_lidar",
@@ -410,7 +410,7 @@ def _get_av2_lidar_merged_metadata(source_log_path: Path) -> LidarMergedMetadata
         lidar_to_imu_se3=av2_row_dict_to_pose_se3(
             calibration_df[calibration_df["sensor_name"] == "down_lidar"].iloc[0].to_dict()
         ),
-        points_posed_at=LidarPointsPosedAt.SYNC_EGO_STATE,
+        points_posed_at=LidarPointsPosedAt.SWEEP_START,
     )
     return LidarMergedMetadata(metadata_dict)
 

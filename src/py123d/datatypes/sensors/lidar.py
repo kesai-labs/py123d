@@ -110,8 +110,12 @@ class LidarPointsPosedAt(SerialIntEnum):
     """Each point at the pose at its own capture time (:attr:`LidarFeature.TIMESTAMPS`)."""
 
     SWEEP_START = 2
-    """All points of a sweep at the pose at the sweep's start (:attr:`Lidar.timestamp_start`), for logs whose sync
-    row holds an ego state of another time (nuPlan)."""
+    """All points of a sweep at the pose at the sweep's start (:attr:`Lidar.timestamp_start`), whatever ego state its
+    sync row holds (AV2, nuPlan)."""
+
+    SWEEP_END = 3
+    """All points of a sweep at the pose at the sweep's end (:attr:`Lidar.timestamp_end`), whatever ego state its sync
+    row holds (nuScenes)."""
 
 
 class LidarMetadata(BaseModalityMetadata):
@@ -157,7 +161,8 @@ class LidarMetadata(BaseModalityMetadata):
         :param sweep_period_us: The sensor's nominal time from one sweep to the next, for logs that keep only some of
             its sweeps (ZOD Frames), so that it cannot be read off the sweep times. None: not stated.
         :param extrinsic_is_known: False when the dataset does not publish the sensor's extrinsic, and
-            ``lidar_to_imu_se3`` is a stand-in (nuPlan: identity, its points are given in the IMU frame).
+            ``lidar_to_imu_se3`` is a stand-in (nuPlan and nuReasoning: identity, their points are given in the IMU
+            frame; the side Lidars of ZOD: the roof Lidar's, in whose frame their points are given).
         """
         self._lidar_name = lidar_name
         self._lidar_id = lidar_id
