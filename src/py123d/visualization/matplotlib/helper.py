@@ -320,6 +320,7 @@ def _undistort_pinhole_camera(
             image=image_undistorted,
             camera_to_global_se3=camera.camera_to_global_se3,
             timestamp=camera.timestamp,
+            color_corrected=camera.color_corrected,
         )
     else:
         result = camera
@@ -434,6 +435,7 @@ def _undistort_ftheta_camera(
         image=image_remapped,
         camera_to_global_se3=camera.camera_to_global_se3,
         timestamp=camera.timestamp,
+        color_corrected=camera.color_corrected,
     )
     return result
 
@@ -478,5 +480,6 @@ def _undistort_fisheye_mei_camera(
         image=image_remapped,
         camera_to_global_se3=camera.camera_to_global_se3,
         timestamp=camera.timestamp,
+        color_corrected=camera.color_corrected,
     )
     return result
