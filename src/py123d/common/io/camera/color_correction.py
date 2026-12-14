@@ -42,9 +42,10 @@ _OUTPUT_TABLE_SIZE = 4096
 # Images are processed in strips of this many rows, which stay in the CPU cache; several times faster.
 _STRIP_ROWS = 32
 
-# Row sums of a color matrix that differ by less than this share of their mean: the matrix keeps gray, i.e. it
-# contains no white balance.
-_COLOR_ONLY_TOLERANCE = 0.05
+# The rows of a color matrix sum to what it makes of gray. Sums that differ by less than this share of their mean: the
+# matrix keeps gray, up to the errors of a fit (some percent), so it contains no white balance. With the white balance
+# of a camera in it, they differ by far more.
+_COLOR_ONLY_TOLERANCE = 0.3
 
 _FILE_KEYS = ("matrix", "white_balance", "brightness")
 
@@ -81,20 +82,22 @@ class ColorCorrection:
 
         :param matrix: The 3x3 matrix.
         :param white_balance: Gains of red, green and blue that are applied before the matrix. If None, the matrix must
-            contain them, and they are taken out of it: the gains that turn the camera's gray into equal values.
+            contain them, and they are taken out of it: the gains that turn the camera's gray into equal values. Must be
+            None if the matrix contains them, as they would be applied twice.
         :param kwargs: Other fields of :class:`ColorCorrection`.
-        :raises ValueError: If the matrix or the gains are unusable, or if neither contains a white balance.
+        :raises ValueError: If the matrix or the gains are unusable, or if the white balance is given not at all or twice.
         :return: The color correction.
         """
         ccm = np.asarray(matrix, dtype=np.float64)
         if ccm.shape != (3, 3) or not np.isfinite(ccm).all():
             raise ValueError(f"The color matrix must be 3x3 finite numbers, got {matrix}.")
+        row_sums = ccm.sum(axis=1)
+        color_only = np.ptp(row_sums) < _COLOR_ONLY_TOLERANCE * abs(row_sums.mean())
         if white_balance is None:
-            row_sums = ccm.sum(axis=1)
-            if np.ptp(row_sums) < _COLOR_ONLY_TOLERANCE * abs(row_sums.mean()):
+            if color_only:
                 raise ValueError(
-                    "The rows of the color matrix sum to the same value, so it contains no white balance: give the "
-                    "white balance separately ([1, 1, 1] if the images are balanced already)."
+                    f"The rows of the color matrix sum to similar values ({np.round(row_sums, 4).tolist()}), so it "
+                    "contains no white balance: give the white balance separately ([1, 1, 1] if none is needed)."
                 )
             if abs(np.linalg.det(ccm)) < 1e-9:
                 raise ValueError("The color matrix is singular, so no white balance can be taken out of it.")
@@ -104,6 +107,11 @@ class ColorCorrection:
             gains = camera_gray[1] / camera_gray
             ccm = ccm / gains
         else:
+            if not color_only:
+                raise ValueError(
+                    f"The rows of the color matrix sum to different values ({np.round(row_sums, 4).tolist()}), so it "
+                    "already contains the white balance: do not give it separately, it would be applied twice."
+                )
             gains = np.asarray(white_balance, dtype=np.float64)
             if gains.shape != (3,) or not np.isfinite(gains).all() or (gains <= 0).any():
                 raise ValueError(f"The white balance must be three positive numbers, got {white_balance}.")
@@ -122,7 +130,8 @@ class ColorCorrection:
 def load_color_corrections(path: Union[str, Path]) -> Dict[CameraID, ColorCorrection]:
     """Load the color corrections of several cameras from a JSON file.
 
-    The keys are camera IDs in lowercase. ``white_balance`` may be left out if the matrix contains it::
+    The keys are camera IDs in lowercase. ``white_balance`` is needed if the matrix does not contain it, and must be
+    left out if it does::
 
         {"ftcam_f0": {"matrix": [[...], [...], [...]], "white_balance": [2.0, 1.0, 1.8], "brightness": 1.5}}
 

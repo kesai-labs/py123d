@@ -26,11 +26,19 @@ class TestColorCorrection:
         np.testing.assert_allclose(correction.white_balance, WHITE_BALANCE, rtol=1e-9)
         np.testing.assert_allclose(correction.ccm, MATRIX, rtol=1e-9)
 
-    def test_color_only_matrix_needs_white_balance(self):
-        with pytest.raises(ValueError, match="white balance"):
-            ColorCorrection.from_matrix(MATRIX)
+    # Fitted matrices do not keep gray exactly: their rows sum to values that differ by some percent.
+    @pytest.mark.parametrize("row_scale", [(1.0, 1.0, 1.0), (1.07, 0.93, 1.0)])
+    def test_color_only_matrix_needs_white_balance(self, row_scale):
+        matrix = np.array(MATRIX) * np.array(row_scale)[:, None]
+        with pytest.raises(ValueError, match="contains no white balance"):
+            ColorCorrection.from_matrix(matrix)
+        assert ColorCorrection.from_matrix(matrix, WHITE_BALANCE).white_balance == WHITE_BALANCE
         # Saying explicitly that no gains are needed is allowed.
-        assert ColorCorrection.from_matrix(MATRIX, (1.0, 1.0, 1.0)).white_balance == (1.0, 1.0, 1.0)
+        assert ColorCorrection.from_matrix(matrix, (1.0, 1.0, 1.0)).white_balance == (1.0, 1.0, 1.0)
+
+    def test_white_balance_is_not_applied_twice(self):
+        with pytest.raises(ValueError, match="already contains the white balance"):
+            ColorCorrection.from_matrix(np.array(MATRIX) * np.array(WHITE_BALANCE), WHITE_BALANCE)
 
     @pytest.mark.parametrize("matrix", [np.eye(2), np.full((3, 3), np.nan), np.ones((3, 3)), -np.eye(3)])
     def test_bad_matrix_is_rejected(self, matrix):
