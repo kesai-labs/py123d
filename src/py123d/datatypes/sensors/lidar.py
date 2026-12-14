@@ -48,6 +48,9 @@ class LidarID(SerialIntEnum):
     LIDAR_FRONT_RIGHT = 9
     """Front-right corner Lidar type."""
 
+    LIDAR_AEVAS_JOINED = 10
+    """Joint point cloud of multiple Aeva FMCW lidars, provided as one sensor stream (e.g. the 7 Aevas of TruckDrive)."""
+
 
 class LidarFeature(SerialIntEnum):
     """Enumeration of common Lidar point cloud features"""

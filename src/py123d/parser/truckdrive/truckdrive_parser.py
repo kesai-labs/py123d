@@ -45,9 +45,13 @@ class TruckDriveDatasetParser(BaseDatasetParser):
             self._data_root = Path(truckdrive_data_root)
             assert self._data_root.exists(), f"`truckdrive_data_root` path {self._data_root} does not exist."
 
+        # The Hugging Face downloader keeps the repo's top-level ``TruckDrive/`` folder, so scenes may sit one level
+        # below the data root. Scenes are looked up there, but sensor paths stay relative to the data root, which is
+        # what readers resolve them against (``TRUCKDRIVE_DATA_ROOT``).
+        self._scenes_root = self._data_root
         nested_root = self._data_root / "TruckDrive"
         if nested_root.is_dir() and not any(self._data_root.glob("scene_*")):
-            self._data_root = nested_root
+            self._scenes_root = nested_root
 
         self._scene_names = self._resolve_scene_names(scene_names)
 
@@ -55,7 +59,7 @@ class TruckDriveDatasetParser(BaseDatasetParser):
         if scene_names:
             return sorted(set(scene_names))
         return sorted(
-            path.name for path in self._data_root.iterdir() if path.is_dir() and path.name.startswith("scene_")
+            path.name for path in self._scenes_root.iterdir() if path.is_dir() and path.name.startswith("scene_")
         )
 
     def get_log_parsers(self) -> List[BaseLogParser]:
@@ -73,6 +77,7 @@ class TruckDriveDatasetParser(BaseDatasetParser):
             parsers.append(
                 TruckDriveLogParser(
                     data_root=self._data_root,
+                    scenes_root=self._scenes_root,
                     scene_name=scene_name,
                     split=split,
                 )
@@ -86,7 +91,7 @@ class TruckDriveDatasetParser(BaseDatasetParser):
             split = self._split_override or resolve_truckdrive_split(scene_name)
             parsers.append(
                 TruckDriveMapParser(
-                    data_root=self._data_root,
+                    data_root=self._scenes_root,
                     scene_name=scene_name,
                     split=split,
                 )

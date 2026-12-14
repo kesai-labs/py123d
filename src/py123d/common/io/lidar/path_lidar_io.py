@@ -48,6 +48,13 @@ def load_point_cloud_data_from_path(
             full_lidar_path, index, keep_polar_features=True
         )
 
+    elif dataset == "roadwork4d":
+        from py123d.parser.roadwork4d.roadwork4d_sensor_io import load_depth_point_cloud
+
+        if load_kwargs is None:
+            raise ValueError("ROADWork4D depth references require frame_id and normalized_intrinsics.")
+        lidar_pcs_dict = load_depth_point_cloud(full_lidar_path, **load_kwargs)
+
     elif dataset == "pandaset":
         from py123d.parser.pandaset.pandaset_sensor_io import load_pandaset_point_cloud_data_from_path
 

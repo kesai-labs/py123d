@@ -225,7 +225,8 @@ def _get_bounding_box_outlines(scene: SceneAPI, iteration: int, initial_ego_stat
     box_se3_array = np.array([box.array for box in boxes])
 
     if box_se3_array.size == 0:
-        empty = np.empty((0, 3), dtype=np.float32)
+        # Keep the (N, 2, 3) line-segment layout viser expects, also for frames without boxes.
+        empty = np.empty((0, 2, 3), dtype=np.float32)
         return empty, empty, box_se3_array
 
     box_se3_array[..., BoundingBoxSE3Index.XYZ] -= initial_ego_state.center_se3.array[PoseSE3Index.XYZ]

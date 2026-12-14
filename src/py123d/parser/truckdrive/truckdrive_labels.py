@@ -1,51 +1,17 @@
-"""TruckDrive box detection label registry and decoding helpers."""
+"""TruckDrive box detection label decoding helpers."""
 
 from __future__ import annotations
 
 import logging
 from typing import Dict, Optional
 
-from py123d.datatypes.detections.box_detection_label import (
-    BoxDetectionLabel,
-    DefaultBoxDetectionLabel,
-    register_box_detection_label,
-)
 from py123d.datatypes.detections.box_detections_metadata import BoxDetectionsSE3Metadata
+
+# Re-exported here: logs converted before the move store this module path as the label class.
+from py123d.parser.registry import TruckDriveBoxDetectionLabel
 from py123d.parser.truckdrive.truckdrive_constants import LABEL_MAPPING, MAPPED_CATEGORIES
 
 logger = logging.getLogger(__name__)
-
-_MAPPED_CATEGORY_ID_TO_ENUM: Dict[int, "TruckDriveBoxDetectionLabel"] = {}
-
-
-@register_box_detection_label
-class TruckDriveBoxDetectionLabel(BoxDetectionLabel):
-    """TruckDrive mapped detection categories."""
-
-    BIKE = 0
-    PASSENGER_CAR = 1
-    PERSON = 2
-    ROAD_OBSTRUCTION = 3
-    SEMI_TRUCK_CAB = 4
-    SEMI_TRUCK_TRAILER = 5
-    VEHICLE = 6
-    TRAFFIC_SIGN = 7
-    EMERGENCY_VEHICLE = 8
-
-    def to_default(self) -> DefaultBoxDetectionLabel:
-        """Inherited, see superclass."""
-        mapping = {
-            TruckDriveBoxDetectionLabel.BIKE: DefaultBoxDetectionLabel.TWO_WHEELER,
-            TruckDriveBoxDetectionLabel.PASSENGER_CAR: DefaultBoxDetectionLabel.VEHICLE,
-            TruckDriveBoxDetectionLabel.PERSON: DefaultBoxDetectionLabel.PERSON,
-            TruckDriveBoxDetectionLabel.ROAD_OBSTRUCTION: DefaultBoxDetectionLabel.BARRIER,
-            TruckDriveBoxDetectionLabel.SEMI_TRUCK_CAB: DefaultBoxDetectionLabel.VEHICLE,
-            TruckDriveBoxDetectionLabel.SEMI_TRUCK_TRAILER: DefaultBoxDetectionLabel.VEHICLE,
-            TruckDriveBoxDetectionLabel.VEHICLE: DefaultBoxDetectionLabel.VEHICLE,
-            TruckDriveBoxDetectionLabel.TRAFFIC_SIGN: DefaultBoxDetectionLabel.TRAFFIC_SIGN,
-            TruckDriveBoxDetectionLabel.EMERGENCY_VEHICLE: DefaultBoxDetectionLabel.VEHICLE,
-        }
-        return mapping[self]
 
 
 def _build_mapped_category_lookup() -> Dict[int, TruckDriveBoxDetectionLabel]:
