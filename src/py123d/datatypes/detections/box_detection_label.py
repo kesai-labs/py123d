@@ -16,7 +16,11 @@ def register_box_detection_label(enum_class):
 
 
 def resolve_box_detection_label_class(qualified_name: str) -> Type["BoxDetectionLabel"]:
-    """Resolve a :class:`BoxDetectionLabel` subclass from a registry name or fully qualified path."""
+    """Resolve a :class:`BoxDetectionLabel` subclass from a registry name or fully qualified path.
+
+    A class whose module is not installed is taken from the registry by its class name: a log may name the copy of a
+    class list in the package that made its labels.
+    """
     label_class: Type[BoxDetectionLabel]
     # Backward compat: plain class name -> registry lookup
     if qualified_name in BOX_DETECTION_LABEL_REGISTRY:
@@ -28,7 +32,10 @@ def resolve_box_detection_label_class(qualified_name: str) -> Type["BoxDetection
             module = importlib.import_module(module_path)
             label_class = getattr(module, class_name)
         except (ImportError, AttributeError) as e:
-            raise ValueError(f"Cannot import box detection label class: {qualified_name}") from e
+            importlib.import_module("py123d.parser.registry")  # registers the label classes of the datasets
+            if class_name not in BOX_DETECTION_LABEL_REGISTRY:
+                raise ValueError(f"Cannot import box detection label class: {qualified_name}") from e
+            label_class = BOX_DETECTION_LABEL_REGISTRY[class_name]
     else:
         raise ValueError(f"Unknown box detection label class: {qualified_name}")
     return label_class
