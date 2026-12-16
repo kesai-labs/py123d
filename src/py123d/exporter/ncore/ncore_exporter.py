@@ -53,8 +53,10 @@ from scipy.spatial.transform import Rotation, Slerp
 from py123d.api.scene.arrow.arrow_scene_api import ArrowSceneAPI
 from py123d.api.scene.arrow.modalities.sync_utils import get_modality_table
 from py123d.api.scene.arrow.modalities.utils import all_columns_in_schema
+from py123d.common.io.camera.color_correction import ColorCorrection, load_color_corrections
 from py123d.common.utils.dependencies import check_dependencies
 from py123d.datatypes.detections.box_detection_label import BoxDetectionLabel, DefaultBoxDetectionLabel
+from py123d.datatypes.sensors.base_camera import CameraID
 from py123d.datatypes.sensors.ftheta_camera import FThetaCameraMetadata
 from py123d.datatypes.sensors.lidar import Lidar, LidarID, get_individual_lidar
 from py123d.geometry import BoundingBoxSE3Index, PoseSE3Index
@@ -162,6 +164,10 @@ class NCoreExportConfig:
     parked_two_wheeler_min_s: float = 1.0
     """A two-wheeler is only taken for parked if its boxes in the window span at least this many seconds; one seen
     for less is exported, as it may be moving slowly."""
+
+    color_correction: Optional[Path] = None
+    """Optional JSON of color corrections per camera (see ``load_color_corrections``), applied when the images are
+    loaded; ``None`` exports them as stored."""
 
 
 def level_world(first_rig_to_global: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
@@ -604,8 +610,9 @@ def export_log_to_ncore(log_dir: Path, output_dir: Path, config: NCoreExportConf
         )
         masks.store_camera_masks(camera_id=camera, mask_images={})  # ego masks come from NuRec's aux data
 
+    corrections = load_color_corrections(config.color_correction) if config.color_correction else None
     for camera in cameras:
-        _write_camera(writer, groups, scene, log_dir, camera, (t_start, t_end), config)
+        _write_camera(writer, groups, scene, log_dir, camera, (t_start, t_end), config, corrections)
     lidar_geometry = _LidarGeometry(
         imu_to_global=PoseInterpolator(ego_ts, imu_to_global),
         imu_to_rig=imu_to_rig,
@@ -645,6 +652,7 @@ def _write_camera(
     camera: str,
     interval: Tuple[int, int],
     config: NCoreExportConfig,
+    corrections: Optional[Dict[CameraID, ColorCorrection]],
 ) -> None:
     key = f"camera.{camera}"
     table = get_modality_table(log_dir, key)
@@ -657,7 +665,7 @@ def _write_camera(
         end = int(start) + config.rolling_shutter_us
         if start < interval[0] or end > interval[1]:
             continue
-        frame = scene.get_camera_at_timestamp(int(start), camera, criteria="exact")
+        frame = scene.get_camera_at_timestamp(int(start), camera, criteria="exact", color_correction=corrections)
         if frame is None:  # a row without image data
             unreadable += 1
             continue
