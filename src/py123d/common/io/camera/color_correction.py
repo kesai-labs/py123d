@@ -47,12 +47,15 @@ _STRIP_ROWS = 32
 # of a camera in it, they differ by far more.
 _COLOR_ONLY_TOLERANCE = 0.3
 
-_FILE_KEYS = ("matrix", "white_balance", "brightness")
+_FILE_KEYS = ("matrix", "white_balance", "brightness", "black_offset")
 
 
 @dataclass(frozen=True)
 class ColorCorrection:
-    """The color correction of one camera; see :meth:`from_matrix` to create it from a calibration."""
+    """The color correction of one camera; see :meth:`from_matrix` to create it from a calibration.
+
+    The defaults are neutral: the values of a camera belong in the file for :func:`load_color_corrections`.
+    """
 
     ccm: Tuple[Tuple[float, float, float], ...]
     """3x3 matrix from white-balanced camera RGB to linear sRGB; its rows sum to 1 on average."""
@@ -60,13 +63,13 @@ class ColorCorrection:
     white_balance: Tuple[float, float, float] = (1.0, 1.0, 1.0)
     """Gains of red, green and blue; green is 1."""
 
-    brightness: float = 1.0 / 0.5286
+    brightness: float = 1.0
     """Factor on linear light after the matrix."""
 
     storage_gamma: float = 3.0
     """Exponent from stored values to linear light."""
 
-    black_offset: float = 0.0015
+    black_offset: float = 0.0
     """Black offset of the sensor in white-balanced linear light."""
 
     @classmethod
@@ -124,6 +127,8 @@ class ColorCorrection:
         )
         if not (np.isfinite(correction.brightness) and correction.brightness > 0):
             raise ValueError(f"The brightness must be a positive number, got {correction.brightness}.")
+        if not 0 <= correction.black_offset < 1:
+            raise ValueError(f"The black offset must be at least 0 and less than 1, got {correction.black_offset}.")
         return correction
 
 
@@ -131,9 +136,17 @@ def load_color_corrections(path: Union[str, Path]) -> Dict[CameraID, ColorCorrec
     """Load the color corrections of several cameras from a JSON file.
 
     The keys are camera IDs in lowercase. ``white_balance`` is needed if the matrix does not contain it, and must be
-    left out if it does::
+    left out if it does. ``brightness`` and ``black_offset`` are those of :class:`ColorCorrection`; without them, the
+    image is neither brightened nor is an offset subtracted::
 
-        {"ftcam_f0": {"matrix": [[...], [...], [...]], "white_balance": [2.0, 1.0, 1.8], "brightness": 1.5}}
+        {
+            "ftcam_f0": {
+                "matrix": [[...], [...], [...]],
+                "white_balance": [2.0, 1.0, 1.8],
+                "brightness": 1.5,
+                "black_offset": 0.002
+            }
+        }
 
     :param path: The JSON file.
     :raises ValueError: If an entry is not usable; the message names the camera.

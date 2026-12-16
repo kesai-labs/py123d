@@ -54,7 +54,18 @@ class TestColorCorrection:
 class TestApplyColorCorrection:
     """Test the correction of images."""
 
-    correction = ColorCorrection.from_matrix(MATRIX, WHITE_BALANCE)
+    correction = ColorCorrection.from_matrix(MATRIX, WHITE_BALANCE, brightness=1.5, black_offset=0.002)
+
+    def test_defaults_only_change_the_gamma(self):
+        # Without calibration values, gray below the soft shoulder is its own light in sRGB, down to black.
+        gray = np.arange(0, 210)
+        corrected = apply_color_correction(
+            np.repeat(gray[:, None], 3, axis=1).astype(np.uint8)[None],
+            ColorCorrection.from_matrix(np.eye(3), (1.0, 1.0, 1.0)),
+        )
+        linear = (gray / 255) ** 3
+        srgb = np.where(linear <= 0.0031308, 12.92 * linear, 1.055 * linear ** (1 / 2.4) - 0.055)
+        np.testing.assert_allclose(corrected[0], np.repeat(255 * srgb[:, None], 3, axis=1), atol=1)
 
     def test_gray_surfaces_become_gray(self):
         gray = np.geomspace(0.02, 0.3, 200)[:, None]
@@ -104,12 +115,12 @@ class TestLoadColorCorrections:
             tmp_path,
             {
                 "ftcam_f0": {"matrix": MATRIX, "white_balance": WHITE_BALANCE},
-                "ftcam_b0": {"matrix": combined, "brightness": 1.25},
+                "ftcam_b0": {"matrix": combined, "brightness": 1.25, "black_offset": 0.002},
             },
         )
         assert corrections == {
             CameraID.FTCAM_F0: ColorCorrection.from_matrix(MATRIX, WHITE_BALANCE),
-            CameraID.FTCAM_B0: ColorCorrection.from_matrix(combined, brightness=1.25),
+            CameraID.FTCAM_B0: ColorCorrection.from_matrix(combined, brightness=1.25, black_offset=0.002),
         }
 
     @pytest.mark.parametrize(
@@ -119,6 +130,10 @@ class TestLoadColorCorrections:
             ({"ftcam_f0": {"matrix": MATRIX}}, "ftcam_f0.*white balance"),
             ({"ftcam_f0": {"white_balance": WHITE_BALANCE}}, "ftcam_f0.*matrix"),
             ({"ftcam_f0": {"matrix": MATRIX, "white_balance": WHITE_BALANCE, "brightness": 0}}, "ftcam_f0.*brightness"),
+            (
+                {"ftcam_f0": {"matrix": MATRIX, "white_balance": WHITE_BALANCE, "black_offset": -0.1}},
+                "ftcam_f0.*black offset",
+            ),
             ({"ftcam_f0": {"matrix": MATRIX, "whitebalance": WHITE_BALANCE}}, "ftcam_f0.*whitebalance"),
         ],
     )
