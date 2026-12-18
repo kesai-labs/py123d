@@ -97,7 +97,8 @@ def load_point_cloud_data_from_path(
     elif dataset == "griffin":
         from py123d.parser.griffin.griffin_sensor_io import load_griffin_point_cloud_data_from_path
 
-        lidar_pcs_dict = load_griffin_point_cloud_data_from_path(full_lidar_path)
+        assert lidar_metadatas is not None, "Lidar metadatas must be provided for Griffin LiDAR loading."
+        lidar_pcs_dict = load_griffin_point_cloud_data_from_path(full_lidar_path, lidar_metadatas)
 
     elif dataset == "ncore":
         from py123d.parser.ncore.ncore_sensor_io import load_ncore_point_cloud_data_from_path

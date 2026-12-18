@@ -176,6 +176,10 @@ kedec is a lidar codec of the log writer. Set it in the ``log_writer_config`` of
       kedec_side_step_m: 0.02
       kedec_zstd_level: 19
 
+Every lidar uses ``lidar_codec`` unless ``lidar_codec_spinning`` (the codec of the lidars whose lidar model says
+SPINNING, e.g. ``"spindle"``, see :doc:`spindle`) or ``lidar_codecs`` (codec by lidar) picks another one. A merged
+lidar file whose lidars use different codecs stores a per-lidar blob per sweep that holds a blob of every codec.
+
 Readers detect the codec of every blob from its first bytes, so logs written with other codecs stay readable and
 no reader setting is needed. Each lidar file written with kedec carries the schema-metadata key ``codec``, a JSON
 object with the codec name, the format version, the writing py123d version and the settings.

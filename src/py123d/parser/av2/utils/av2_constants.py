@@ -1,12 +1,28 @@
 from typing import Dict, Final, Set
 
-from py123d.datatypes import CameraID, LaneType, RoadLineType
+import numpy as np
+
+from py123d.datatypes import CameraID, LaneType, LidarModel, LidarScanPattern, RoadLineType
 from py123d.datatypes.detections.box_detections_metadata import BoxDetectionsSE3Metadata
 from py123d.datatypes.vehicle_state.ego_state_metadata import EgoStateSE3Metadata
 from py123d.geometry.pose import PoseSE3
 from py123d.parser.registry import AV2SensorBoxDetectionLabel
 
 AV2_SENSOR_SPLITS: Set[str] = {"av2-sensor_train", "av2-sensor_val", "av2-sensor_test"}
+
+# Both lidars of AV2 (up and down). Laser i is the laser number i of each lidar (LidarFeature.CHANNEL): the nominal
+# elevations of the VLP-32C in degrees, in the laser numbering of the AV2 files.
+# fmt: off
+AV2_LIDAR_MODEL: Final[LidarModel] = LidarModel(
+    model_name="Velodyne VLP-32C",
+    scan_pattern=LidarScanPattern.SPINNING,
+    laser_elevations=np.deg2rad([
+        7.0, -1.667, 1.667, -0.667, 15.0, -0.333, 3.333, 0.667, 1.333, 0.0, 1.0, 2.333, 0.333, -1.0, 4.667, 10.333,
+        -6.148, -15.639, -3.0, -2.0, -4.0, -8.843, -4.667, -3.333, -2.667, -5.333, -1.333, -7.254, -3.667, -11.31,
+        -2.333, -25.0,
+    ]),
+)
+# fmt: on
 
 # Mapping from AV2 camera names to CameraID enums.
 AV2_CAMERA_ID_MAPPING: Dict[str, CameraID] = {

@@ -1,14 +1,38 @@
 import logging
-from typing import Dict, Set
+from typing import Dict, Optional, Sequence, Set
 
 from py123d.datatypes import CameraID
 from py123d.datatypes.detections.box_detections_metadata import BoxDetectionsSE3Metadata
+from py123d.datatypes.sensors.lidar import LidarModel, LidarScanPattern
 from py123d.datatypes.sensors.radar import RadarID
 from py123d.parser.registry import PhysicalAIAVBoxDetectionLabel
 
 logger = logging.getLogger(__name__)
 
 PHYSICAL_AI_AV_SPLITS: Set[str] = {"physical-ai-av_train", "physical-ai-av_val", "physical-ai-av_test"}
+
+# The roof lidar of the Hyperion platforms of PhysicalAI-AV and NCore. NVIDIA does not publish its model. The PAIAV wiki
+# (https://github.com/NVlabs/physical_ai_av/wiki/3.-Sensor-Details) calls it a "mechanical rotating LiDAR with 128
+# laser channels", and its calibration model is "row-offset-spinning".
+HYPERION_LIDAR_MODEL_NAME: str = "NVIDIA Hyperion roof lidar lidar_top_360fov (model not published)"
+HYPERION_LIDAR_NUM_LASERS: int = 128
+
+
+def hyperion_lidar_model(row_elevations_rad: Optional[Sequence[float]]) -> LidarModel:
+    """The :class:`LidarModel` of the Hyperion roof lidar of a clip.
+
+    The calibration of every clip (``lidar_intrinsics`` of PhysicalAI-AV, the intrinsics component of NCore) gives the
+    elevation of every row of the lidar. Row ``i`` is the beam ``i`` of the ``model_element`` of every ray, which the
+    loaders keep as :attr:`~py123d.datatypes.LidarFeature.CHANNEL`.
+
+    :param row_elevations_rad: The elevation of every row in radians from the calibration of the clip, or ``None`` if
+        the clip has none.
+    :return: The Lidar model.
+    """
+    if row_elevations_rad is None or len(row_elevations_rad) == 0:
+        return LidarModel(HYPERION_LIDAR_MODEL_NAME, LidarScanPattern.SPINNING, num_lasers=HYPERION_LIDAR_NUM_LASERS)
+    return LidarModel(HYPERION_LIDAR_MODEL_NAME, LidarScanPattern.SPINNING, laser_elevations=row_elevations_rad)
+
 
 # PHYSICAL_AI_AV_CAMERAS: List[str] = [
 #     "camera_front_wide_120fov",

@@ -19,3 +19,4 @@ downloader:
   include_maps: true        # also fetch maps/carla/*.arrow
   max_workers: 8
   dry_run: false
+  fix_lidar_metadata: true  # correct the pose, name and sensor model of the lidar (lead123d_fixes.py)

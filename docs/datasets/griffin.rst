@@ -86,7 +86,11 @@ Available Modalities
      -
       Griffin (vehicle-side) has 1x :class:`~py123d.datatypes.sensors.Lidar`:
 
-      - :class:`~py123d.datatypes.sensors.LidarID.LIDAR_TOP`: lidar_top (80-beam, 10 Hz, ego frame)
+      - :class:`~py123d.datatypes.sensors.LidarID.LIDAR_TOP`: lidar_top (80-beam, 10 Hz)
+
+      The float intensity of the files (0 to 1) is stored as uint8, scaled by 255.
+      The points of the files are in the lidar frame; they are moved to the ego frame with the extrinsic
+      of ``calib/lidar_top.json``.
 
 
 .. dropdown:: Dataset Specific
@@ -119,7 +123,7 @@ directory structure with subset folders directly under ``$GRIFFIN_DATA_ROOT``:
   │           │   └── right/
   │           ├── label/            # {frame}.txt  (ego-frame 3D boxes)
   │           ├── lidar/
-  │           │   └── lidar_top/    # {frame}.ply  (ego-frame, intensity field "I")
+  │           │   └── lidar_top/    # {frame}.ply  (lidar frame, intensity field "I")
   │           ├── pose/             # {frame}.json (ENU pose, degrees)
   │           └── scene_infos.json
   ├── griffin_50scenes_40m/
@@ -171,9 +175,10 @@ Dataset Issues
 
 * **Ego Vehicle:** Vehicle parameters are representative CARLA values; the ego frame is
   taken to coincide with the IMU frame.
-* **Coordinate frames:** LiDAR points and labels are stored in the ego frame (X-forward,
-  Y-left, Z-up); poses use an ENU world frame with ``xyz`` Euler angles in degrees. The
-  parser lifts boxes to the global frame and keeps LiDAR points ego-relative.
+* **Coordinate frames:** Labels are stored in the ego frame (X-forward, Y-left, Z-up, on the
+  ground) and LiDAR points in the lidar frame (1.10 m above the ego origin); poses use an ENU
+  world frame with ``xyz`` Euler angles in degrees. The parser lifts boxes to the global frame
+  and moves the LiDAR points to the ego frame with the lidar extrinsic.
 * **Labels:** Non-traffic CARLA categories (e.g. military props) are outside the Griffin
   perception taxonomy and are skipped during conversion.
 * **Drone-side:** Converted separately (``dataset=griffin_drone``) as a single-agent UAV log:

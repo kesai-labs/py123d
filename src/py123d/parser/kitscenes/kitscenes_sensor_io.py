@@ -15,11 +15,17 @@ from py123d.datatypes import LidarFeature
 from py123d.datatypes.sensors.radar import RADAR_FEATURE_DTYPES, RadarFeature
 from py123d.geometry import PoseSE3
 from py123d.geometry.transform import reframe_points_3d_array
-from py123d.parser.kitscenes.kitscenes_constants import CALIBRATION_FILE, LIDAR_ID_MAPPING, RADAR_ID_MAPPING
+from py123d.parser.kitscenes.kitscenes_constants import (
+    CALIBRATION_FILE,
+    KITSCENES_VLS128_COLUMNS,
+    LIDAR_ID_MAPPING,
+    RADAR_ID_MAPPING,
+)
 
 # Lidar coordinates are stored as int32 in units of the ``discretization_resolution`` file metadata (5 mm).
 _DEFAULT_DISCRETIZATION_RESOLUTION = 0.005
 _LIDAR_COLUMNS = ["x", "y", "z", "reflectivity", "timestamp", "ring"]
+_OPTIONAL_LIDAR_COLUMNS = ["sensor_specific_data"]
 _RADAR_COLUMNS = ["x", "y", "z", "rcs", "range_rate", "azimuth_std", "elevation_std", "timestamp", "detection_id"]
 
 
@@ -31,10 +37,10 @@ def _load_sensor_to_imu_se3(calibration_path: Path, sensor_name: str) -> PoseSE3
 
 
 def load_kitscenes_lidar_timestamps_us(parquet_path: Union[Path, str]) -> npt.NDArray[np.int64]:
-    """Load the per-point timestamps of all valid points of a lidar sweep, in microseconds."""
-    table = pq.read_table(parquet_path, columns=["x", "y", "z", "timestamp"])
-    valid = _valid_point_mask(table)
-    return _seconds_to_us(table.column("timestamp").to_numpy()[valid])
+    """Load the per-point timestamps of the points of a lidar sweep that the loader keeps, in microseconds."""
+    table = _read_lidar_table(parquet_path)
+    kept, _, _ = _kept_points(table, Path(parquet_path).parent.name)
+    return _seconds_to_us(table.column("timestamp").to_numpy()[kept])
 
 
 def load_kitscenes_point_cloud_data_from_path(
@@ -44,6 +50,12 @@ def load_kitscenes_point_cloud_data_from_path(
 
     Points are stored in the sensor frame without ego-motion compensation. They are transformed to the ego frame
     using the extrinsic from the scene's ``calib.json``. Invalid returns, stored as points at the origin, are removed.
+    The ring is kept as :attr:`~LidarFeature.CHANNEL`. For the organized clouds of the spinning lidars (roof and
+    corner), the column of every point is kept as :attr:`~LidarFeature.COLUMN` (the firing; see
+    :func:`_organized_cloud_columns`), and for the Hesai lidars the return (bit 8 of ``sensor_specific_data``) as
+    :attr:`~LidarFeature.RETURN_INDEX`. The second returns that only repeat the first return of their firing are
+    removed (see :func:`_kept_points`). The Seyond lidars (front, rear, left, right) store unorganized clouds with ring
+    0 only.
 
     :param parquet_path: Absolute path to ``<scene>/<lidar_name>/<frame_index>.parquet``.
     :return: ``(point_cloud_3d, point_cloud_features)`` with xyz float32 in the ego frame and feature arrays.
@@ -53,11 +65,11 @@ def load_kitscenes_point_cloud_data_from_path(
     lidar_id = LIDAR_ID_MAPPING[lidar_name]
     lidar_to_imu_se3 = _load_sensor_to_imu_se3(parquet_path.parent.parent / CALIBRATION_FILE, lidar_name)
 
-    table = pq.read_table(parquet_path, columns=_LIDAR_COLUMNS)
+    table = _read_lidar_table(parquet_path)
     file_metadata = table.schema.metadata or {}
     resolution = float(file_metadata.get(b"discretization_resolution", _DEFAULT_DISCRETIZATION_RESOLUTION))
 
-    valid = _valid_point_mask(table)
+    valid, column, return_index = _kept_points(table, lidar_name)
     xyz = np.stack([table.column(axis).to_numpy()[valid] for axis in ("x", "y", "z")], axis=-1)
     point_cloud_3d = reframe_points_3d_array(
         from_origin=lidar_to_imu_se3,
@@ -73,7 +85,121 @@ def load_kitscenes_point_cloud_data_from_path(
         LidarFeature.CHANNEL.serialize(): table.column("ring").to_numpy()[valid].astype(np.uint8),
         LidarFeature.TIMESTAMPS.serialize(): _seconds_to_us(table.column("timestamp").to_numpy()[valid]),
     }
+
+    if column is not None:
+        point_cloud_features[LidarFeature.COLUMN.serialize()] = column[valid]
+    if return_index is not None:
+        point_cloud_features[LidarFeature.RETURN_INDEX.serialize()] = return_index[valid]
     return point_cloud_3d, point_cloud_features
+
+
+def _read_lidar_table(parquet_path: Union[Path, str]):
+    """The columns of a lidar file that the loaders use."""
+    schema = pq.read_schema(parquet_path)
+    columns = _LIDAR_COLUMNS + [name for name in _OPTIONAL_LIDAR_COLUMNS if name in schema.names]
+    return pq.read_table(parquet_path, columns=columns)
+
+
+def _kept_points(
+    table, lidar_name: str
+) -> Tuple[npt.NDArray[np.bool_], Optional[npt.NDArray[np.uint16]], Optional[npt.NDArray[np.uint8]]]:
+    """The points of a lidar file that the loader keeps, with the column and the return of every point of the file.
+
+    Invalid returns (points at the origin) are removed. In dual-return mode a Hesai lidar writes the first return again
+    as the second return of a firing that has only one echo. Such a copy (same ring, firing, position, reflectivity and
+    time as the first return) is removed too: about half the points of these lidars. Nothing is lost, since a valid
+    second return exists exactly where the first return is valid; a firing without a second return had one echo.
+
+    :param table: The table of the lidar file.
+    :param lidar_name: The name of the lidar, e.g. ``lidar_corner_front_left``.
+    :return: ``(kept, column, return_index)``; the column and the return are None where unknown, the return also for
+        lidars that are not Hesai.
+    """
+    file_metadata = table.schema.metadata or {}
+    valid = _valid_point_mask(table)
+    ring = table.column("ring").to_numpy()
+    sensor_specific_data = (
+        table.column("sensor_specific_data").to_numpy() if "sensor_specific_data" in table.column_names else None
+    )
+    height = int(file_metadata.get(b"pcl_height", b"1"))
+    width = int(file_metadata.get(b"pcl_width", str(len(ring)).encode()))
+    column, return_index = _organized_cloud_columns(ring, height, width, sensor_specific_data, valid)
+    if return_index is None or not _is_hesai(lidar_name, width):
+        return valid, column, None
+    return valid & ~_repeated_second_returns(table, ring, column, return_index, valid), column, return_index
+
+
+def _repeated_second_returns(
+    table,
+    ring: npt.NDArray[np.uint8],
+    column: npt.NDArray[np.uint16],
+    return_index: npt.NDArray[np.uint8],
+    valid: npt.NDArray[np.bool_],
+) -> npt.NDArray[np.bool_]:
+    """The second returns that repeat the first return of their firing (same ring, firing, position, reflectivity and
+    time)."""
+    first = valid & (return_index == 0)
+    second = valid & (return_index == 1)
+    num_columns = int(column.max()) + 1 if len(column) else 0
+    cell = ring.astype(np.int64) * num_columns + column.astype(np.int64)
+    first_of_cell = np.full(int(ring.max()) * num_columns + num_columns if len(ring) else 0, -1, dtype=np.int64)
+    first_of_cell[cell[first]] = np.flatnonzero(first)
+    partner = np.where(second, first_of_cell[cell], -1)
+    repeated = second & (partner >= 0)
+    rows, partners = np.flatnonzero(repeated), partner[repeated]
+    for name in ("x", "y", "z", "reflectivity", "timestamp"):
+        values = table.column(name).to_numpy()
+        same = values[rows] == values[partners]
+        rows, partners = rows[same], partners[same]
+    result = np.zeros(len(ring), dtype=bool)
+    result[rows] = True
+    return result
+
+
+def _is_hesai(lidar_name: str, width: int) -> bool:
+    """Whether a lidar is a Hesai (corner lidars, and the OT128 roof lidar of 2026), whose ``sensor_specific_data``
+    flags the second returns in bit 8 (KITScenes devkit, docs/sensors.md). The Velodyne roof lidar of 2025 has
+    :data:`KITSCENES_VLS128_COLUMNS` columns, the Seyond lidars have no organized cloud."""
+    if lidar_name.startswith("lidar_corner"):
+        return True
+    return lidar_name == "lidar_top" and width != KITSCENES_VLS128_COLUMNS
+
+
+def _organized_cloud_columns(
+    ring: npt.NDArray[np.uint8],
+    height: int,
+    width: int,
+    sensor_specific_data: Optional[npt.NDArray[np.uint16]],
+    valid: Optional[npt.NDArray[np.bool_]] = None,
+) -> Tuple[Optional[npt.NDArray[np.uint16]], Optional[npt.NDArray[np.uint8]]]:
+    """The column (firing) and the return of every point of an organized cloud of ``height`` rings by ``width``.
+
+    The files store the organized cloud of a spinning lidar either ring by ring (the roof lidars: ``ring == i //
+    width``) or firing by firing (the corner lidars: ``ring == i % height``), with the invalid returns in place. A
+    Hesai lidar stores two returns: the files then alternate a column of first returns and one of second returns of the
+    same firing, the second ones with bit 8 of ``sensor_specific_data`` set. The column of a point is then its firing.
+
+    :return: ``(column, return_index)`` for every point of the file (before removing the invalid returns), each
+        ``None`` if the cloud is not organized or the layout is not one of the above.
+    """
+    count = len(ring)
+    if height <= 1 or count != height * width:
+        return None, None
+    index = np.arange(count)
+    if np.array_equal(ring, index // width):
+        column = index % width
+    elif np.array_equal(ring, index % height):
+        column = index // height
+    else:
+        return None, None
+    return_index = None
+    if sensor_specific_data is not None:
+        return_index = ((sensor_specific_data.astype(np.int64) >> 8) & 1).astype(np.uint8)
+        # Two returns per firing: odd columns hold the second returns.
+        checked = slice(None) if valid is None else valid
+        if width % 2 == 0 and np.array_equal(return_index[checked], (column[checked] % 2).astype(np.uint8)):
+            column = column // 2
+    return column.astype(np.uint16), return_index
 
 
 def load_kitscenes_radar_timestamp_us(parquet_path: Union[Path, str]) -> Optional[int]:

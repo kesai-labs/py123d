@@ -89,6 +89,12 @@ Available Modalities
       - :class:`~py123d.datatypes.LidarID.LIDAR_SIDE_RIGHT` (side_right)
       - :class:`~py123d.datatypes.LidarID.LIDAR_BACK` (rear)
 
+      Only the first return is converted. The points of the top lidar are corrected with the pose of every pixel.
+      Every point keeps the row (channel) and the column of its range image pixel. The lidar model of every lidar
+      holds the inclination of every row: from the calibration for the top lidar, and spread evenly between the
+      smallest and largest inclination for the others, as in the Waymo devkit. Intensity above 1 is clipped to 255.
+      Second returns, the no-label-zone flag and the camera projections are not converted.
+
 .. dropdown:: Dataset Specific
 
 

@@ -51,6 +51,7 @@ from py123d.parser.nuplan.utils.nuplan_constants import (
     NUPLAN_DETECTION_NAME_DICT,
     NUPLAN_EGO_STATE_SE3_METADATA,
     NUPLAN_LIDAR_DICT,
+    NUPLAN_LIDAR_MODELS,
     NUPLAN_LIDAR_SWEEP_DURATION_US,
     NUPLAN_MAP_LOCATIONS,
     NUPLAN_ROLLING_SHUTTER_S,
@@ -573,6 +574,7 @@ def _get_nuplan_lidar_merged_metadata(
                 lidar_name=lidar_type.serialize(),  # NOTE: nuPlan does not have specific names for the Lidars
                 lidar_id=lidar_type,
                 lidar_to_imu_se3=PoseSE3.identity(),  # NOTE: Lidar extrinsic are unknown
+                lidar_model=NUPLAN_LIDAR_MODELS[lidar_type],
             )
     return LidarMergedMetadata(metadata)
 

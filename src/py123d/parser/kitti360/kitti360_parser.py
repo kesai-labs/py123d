@@ -61,6 +61,7 @@ from py123d.parser.kitti360.utils.kitti360_constants import (
     KITTI360_EGO_STATE_SE3_METADATA,
     KITTI360_FISHEYE_MEI_CAMERA_IDS,
     KITTI360_INSTANCE_SUBDIR,
+    KITTI360_LIDAR_MODEL,
     KITTI360_LIDAR_NAME,
     KITTI360_PINHOLE_CAMERA_IDS,
     KITTI360_SEMANTIC_SUBDIR,
@@ -498,6 +499,7 @@ def _get_kitti360_lidar_merged_metadata(kitti360_folders: Dict[str, Path]) -> Li
             lidar_name=KITTI360_LIDAR_NAME,
             lidar_id=LidarID.LIDAR_TOP,
             lidar_to_imu_se3=extrinsic_pose_se3,
+            lidar_model=KITTI360_LIDAR_MODEL,
         ),
     }
     return LidarMergedMetadata(metadata)
