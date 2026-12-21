@@ -7,14 +7,14 @@ needs the ``ncore`` extra (``pip install py123d[ncore]``).
 
 .. code-block:: bash
 
-   py123d-export-ncore log_dir=/data/123D/logs/kesai_train/20260716_143503_01 output_dir=/data/ncore \
-       config.start_s=425 config.duration_s=30 \
-       config.cameras=[ftcam_f0,ftcam_l0,ftcam_r0,ftcam_l1,ftcam_r1,ftcam_l2,ftcam_r2,ftcam_b0] \
-       config.lidars=[lidar_top,lidar_front,lidar_back,lidar_side_left,lidar_side_right]
+   py123d-export-ncore log_dir=/data/123D/logs/physical-ai-av_val/00622e45-2222-4e42-8eea-133319c9bd38 \
+       output_dir=/data/ncore config.start_s=5 config.duration_s=10 \
+       config.cameras=[ftcam_f0,ftcam_l0,ftcam_r0,ftcam_l1,ftcam_r1] config.lidars=[lidar_top]
 
 The sequence is written to ``<output_dir>/<sequence id>/``; ``<sequence id>.json`` in it is the dataset path NuRec
 takes. The 123D log is only read. The options and their defaults are in
-``script/config/export_ncore/default_export_ncore.yaml`` (:class:`~py123d.exporter.ncore.ncore_exporter.NCoreExportConfig`).
+``script/config/export_ncore/default_export_ncore.yaml``
+(:class:`~py123d.exporter.ncore.ncore_exporter.NCoreExportConfig`).
 
 What is written
 ---------------
@@ -28,11 +28,10 @@ What is written
    * - Poses
      - ``rig -> world`` from ``ego_state_se3`` at its own rate. The rig is where NCore and AlpaSim put it, on the
        ground under the centre of the rear axle: the 123D rear axle frame (``rear_axle_to_imu_se3``) moved down to
-       the bottom of the ego box. For a log whose IMU is at the rear axle and whose box centre lies half the box
-       height above it (KE:SAI) the rig is the IMU frame. ``world`` is the first exported rig pose with its yaw
-       only (z up, trajectory starting at the origin); ``world -> world_global`` links back to the global frame of
-       the log. Static ``<sensor> -> rig`` poses from the sensor extrinsics; the ``vehicle-bbox`` of the sequence is
-       the ego box in the rig frame.
+       the bottom of the ego box. ``world`` is the first exported rig pose with its yaw only (z up, trajectory
+       starting at the origin); ``world -> world_global`` links back to the global frame of the log. Static
+       ``<sensor> -> rig`` poses from the sensor extrinsics; the ``vehicle-bbox`` of the sequence is the ego box in
+       the rig frame.
    * - Intrinsics
      - F-theta cameras only, scaled with ``image_scale``. No lidar intrinsics (model-free lidar in NuRec).
    * - Cameras
@@ -69,22 +68,7 @@ What is written
 Label logs
 ----------
 
-Labels made after the conversion (for example by the autolabeler: refined ego poses and boxes with tracks) live in a
-123D log of their own that links to the sensor files of the source log. Exporting that log gives a sequence with the
-refined poses and the boxes as cuboids; nothing else has to be passed. All boxes of the log are exported but
+Labels made after the conversion (for example by an auto labeling tool: refined ego poses and boxes with tracks) live
+in a 123D log of their own that links to the sensor files of the source log. Exporting that log gives a sequence with
+the refined poses and the boxes as cuboids; nothing else has to be passed. All boxes of the log are exported but
 parked two-wheelers, so boxes the labeler is not sure of have to be left out when the label log is written.
-
-Checks
-------
-
-Exported from the KE:SAI sample log, the sequence equals the one the first converter (a stand-alone script) wrote:
-rig poses within 1e-6 m, identical intrinsics, extrinsics, images, lidar rays and point time stamps
-(13 Nov 2026, log ``20260716_143503_01``, 425-428 s, two cameras and two lidars). The changes of 21 Dec 2026 (rig on
-the ground under the rear axle, merged and compensated lidars, class names) leave that sequence byte for byte the
-same (log ``20260716_143503_01``, 425-428 s, ``ftcam_f0``, ``lidar_top`` and ``lidar_front``, 2597 cuboids).
-``tests/unit/exporter/ncore/test_ncore_export_log.py`` exports synthetic logs (merged and per-sensor lidar tables,
-points as measured and compensated to the start or the end of the sweep) and checks that every exported ray, placed
-with the rig pose at its time stamp, lands on the static point it measured.
-
-The NCore parser reads NCore's rig as the 123D rear axle, so a sequence exported from a log whose rear axle is not
-on the ground comes back with its rear axle on the ground.

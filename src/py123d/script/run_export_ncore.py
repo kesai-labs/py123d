@@ -2,8 +2,9 @@
 
 Example::
 
-    py123d-export-ncore log_dir=/data/123D/logs/kesai_train/20260716_143503_01 output_dir=/data/ncore \\
-        config.start_s=425 config.duration_s=30 config.cameras=[ftcam_f0,ftcam_l0,ftcam_r0] config.lidars=[lidar_top]
+    py123d-export-ncore log_dir=/data/123D/logs/physical-ai-av_val/00622e45-2222-4e42-8eea-133319c9bd38 \\
+        output_dir=/data/ncore config.start_s=5 config.duration_s=10 config.cameras=[ftcam_f0,ftcam_l0,ftcam_r0] \\
+        config.lidars=[lidar_top]
 
 See :mod:`py123d.exporter.ncore.ncore_exporter` and docs/notes/ncore_export.rst.
 """
