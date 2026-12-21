@@ -47,6 +47,23 @@ from typing import Dict, List, Optional, Tuple
 import cv2
 import numpy as np
 import numpy.typing as npt
+import pyarrow as pa
+from scipy.spatial.transform import Rotation, Slerp
+
+from py123d.api.scene.arrow.arrow_scene_api import ArrowSceneAPI
+from py123d.api.scene.arrow.modalities.sync_utils import get_modality_table
+from py123d.api.scene.arrow.modalities.utils import all_columns_in_schema
+from py123d.common.utils.dependencies import check_dependencies
+from py123d.datatypes.detections.box_detection_label import BoxDetectionLabel, DefaultBoxDetectionLabel
+from py123d.datatypes.sensors.ftheta_camera import FThetaCameraMetadata
+from py123d.datatypes.sensors.lidar import Lidar, LidarID, get_individual_lidar
+from py123d.geometry import BoundingBoxSE3Index, PoseSE3Index
+from py123d.geometry.utils.rotation_utils import (
+    get_rotation_matrices_from_quaternion_array,
+    get_rotation_matrix_from_quaternion_array,
+)
+
+check_dependencies(["ncore"], "ncore")
 from ncore.data import BBox3, CuboidTrackObservation, FThetaCameraModelParameters, LabelSource, ShutterType
 from ncore.data.v4 import (
     CameraSensorComponent,
@@ -60,15 +77,7 @@ from ncore.data.v4 import (
 )
 from ncore.impl.common.transformations import HalfClosedInterval
 from ncore.impl.data.v4.types import ComponentGroupAssignments
-from scipy.spatial.transform import Rotation, Slerp
-from upath import UPath
-
-from py123d.api.scene.arrow.arrow_scene_api import ArrowSceneAPI
-from py123d.api.scene.arrow.modalities.sync_utils import get_modality_table
-from py123d.api.scene.arrow.modalities.utils import all_columns_in_schema
-from py123d.datatypes.detections.box_detection_label import BoxDetectionLabel, DefaultBoxDetectionLabel
-from py123d.datatypes.sensors.ftheta_camera import FThetaCameraMetadata
-from py123d.datatypes.sensors.lidar import Lidar, LidarID, get_individual_lidar
+from upath import UPath  # comes with nvidia-ncore
 
 logger = logging.getLogger(__name__)
 
@@ -156,7 +165,11 @@ class NCoreExportConfig:
 
 
 def level_world(first_rig_to_global: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
-    """The world frame of the sequence in the global frame: the first rig pose with its yaw only (z up)."""
+    """The world frame of the sequence in the global frame: the first rig pose with its yaw only (z up).
+
+    :param first_rig_to_global: The first exported rig pose in the global frame, a 4x4 matrix.
+    :return: ``world -> global`` as a 4x4 matrix.
+    """
     world = first_rig_to_global.copy()
     yaw = Rotation.from_matrix(world[:3, :3]).as_euler("ZYX")[0]
     world[:3, :3] = Rotation.from_euler("Z", yaw).as_matrix()
@@ -166,8 +179,13 @@ def level_world(first_rig_to_global: npt.NDArray[np.float64]) -> npt.NDArray[np.
 def rig_to_imu(
     rear_axle_to_imu: npt.NDArray[np.float64], center_to_imu: npt.NDArray[np.float64], height: float
 ) -> npt.NDArray[np.float64]:
-    """The NCore rig in the 123D IMU frame: the rear axle frame moved along its z axis to the bottom of the ego box
-    (the box centre lies ``height / 2`` above the ground)."""
+    """The NCore rig in the 123D IMU frame: the rear axle frame moved along its z axis to the bottom of the ego box.
+
+    :param rear_axle_to_imu: The rear axle frame in the IMU frame (``rear_axle_to_imu_se3``), a 4x4 matrix.
+    :param center_to_imu: The centre of the ego box in the IMU frame (``center_to_imu_se3``), a 4x4 matrix.
+    :param height: Height of the ego box in metres; its centre lies ``height / 2`` above the ground.
+    :return: ``rig -> imu`` as a 4x4 matrix.
+    """
     centre_in_rear_axle = np.linalg.inv(rear_axle_to_imu) @ center_to_imu
     to_ground = np.eye(4)
     to_ground[2, 3] = centre_in_rear_axle[2, 3] - height / 2
@@ -176,7 +194,11 @@ def rig_to_imu(
 
 def lidar_sensor_frame(lidar_to_rig: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
     """Sensor frame of a lidar for NCore: its own frame if its z axis points up (a spinning lidar), otherwise the same
-    origin with x along the horizontal boresight (the sensor's z axis) and z up."""
+    origin with x along the horizontal boresight (the sensor's z axis) and z up.
+
+    :param lidar_to_rig: The lidar frame of the log in the rig frame, a 4x4 matrix.
+    :return: ``sensor -> rig`` of the exported lidar as a 4x4 matrix.
+    """
     rotation = lidar_to_rig[:3, :3]
     if abs(rotation[2, 2]) > 0.7:  # noqa: PLR2004
         return lidar_to_rig.copy()
@@ -195,6 +217,10 @@ def scaled_ftheta_parameters(metadata: FThetaCameraMetadata, scale: float) -> FT
 
     123D stores ``[cx, cy, forward polynomial (angle -> pixel radius), backward polynomial (radius -> angle)]`` in pixel
     index coordinates; NCore adds half a pixel itself, so the principal point moves as ``(c + 0.5) * scale - 0.5``.
+
+    :param metadata: The F-theta camera of the log.
+    :param scale: Factor the images are scaled by.
+    :return: The intrinsics of the scaled images.
     """
     intrinsics = np.asarray(metadata.intrinsics.array, dtype=np.float64)
     principal_point = (intrinsics[:2] + 0.5) * scale - 0.5
@@ -218,7 +244,12 @@ def scaled_ftheta_parameters(metadata: FThetaCameraMetadata, scale: float) -> FT
 def nurec_class_name(label: BoxDetectionLabel, class_names: Dict[str, str]) -> str:
     """The NuRec class name of a box label: its lower-case name renamed through ``class_names``, kept if it is one of
     the NuRec names there (PAI's ``heavy_truck``), else the NuRec name of its default class, else its lower-case name
-    (a class NuRec does not move)."""
+    (a class NuRec does not move).
+
+    :param label: The label of a box.
+    :param class_names: Box label names (lower case) -> NuRec class names (``cuboid_class_names``).
+    :return: The class name of the cuboid track.
+    """
     name = label.name.lower()
     if name in class_names:
         return class_names[name]
@@ -235,10 +266,19 @@ def cuboid_observation(
     global_to_world: npt.NDArray[np.float64],
     config: NCoreExportConfig,
 ) -> CuboidTrackObservation:
-    """One box of the log (``[x, y, z, qw, qx, qy, qz, length, width, height]``, global frame) as an NCore observation."""
-    centre = global_to_world[:3, :3] @ box_global[:3] + global_to_world[:3, 3]
-    qw, qx, qy, qz = box_global[3:7]
-    rotation = global_to_world[:3, :3] @ Rotation.from_quat([qx, qy, qz, qw]).as_matrix()
+    """One box of the log as an NCore cuboid observation, anchored in ``world`` at its time stamp.
+
+    :param track_token: Track of the box.
+    :param label: Label of the box.
+    :param box_global: The box in the global frame, indexed by :class:`~py123d.geometry.BoundingBoxSE3Index`.
+    :param timestamp_us: Time stamp of the box frame.
+    :param global_to_world: ``global -> world`` as a 4x4 matrix.
+    :param config: The export configuration (class names and source version).
+    :return: The observation, with the yaw of the box in ``world``.
+    """
+    centre = global_to_world[:3, :3] @ box_global[BoundingBoxSE3Index.XYZ] + global_to_world[:3, 3]
+    box_rotation = get_rotation_matrix_from_quaternion_array(box_global[BoundingBoxSE3Index.QUATERNION])
+    rotation = global_to_world[:3, :3] @ box_rotation
     yaw = float(np.arctan2(rotation[1, 0], rotation[0, 0]))
     return CuboidTrackObservation(
         track_id=track_token,
@@ -247,7 +287,9 @@ def cuboid_observation(
         reference_frame_id="world",
         reference_frame_timestamp_us=timestamp_us,
         bbox3=BBox3(
-            centroid=tuple(float(v) for v in centre), dim=tuple(float(v) for v in box_global[7:10]), rot=(0.0, 0.0, yaw)
+            centroid=tuple(float(v) for v in centre),
+            dim=tuple(float(v) for v in box_global[BoundingBoxSE3Index.EXTENT]),
+            rot=(0.0, 0.0, yaw),
         ),
         source=LabelSource.AUTOLABEL,
         source_version=config.cuboid_source_version,
@@ -258,13 +300,21 @@ class PoseInterpolator:
     """Poses of a trajectory at any time: translation linear, rotation slerp, clamped to the first and last pose."""
 
     def __init__(self, timestamps_us: npt.NDArray[np.int64], poses: npt.NDArray[np.float64]) -> None:
+        """
+        :param timestamps_us: ``[n]`` time stamps; of repeated ones, the first pose is kept.
+        :param poses: ``[n, 4, 4]`` poses at these time stamps.
+        """
         timestamps_us, first = np.unique(np.asarray(timestamps_us, dtype=np.int64), return_index=True)
         self._times = timestamps_us.astype(np.float64)
         self._poses = poses[first]
         self._slerp = Slerp(self._times, Rotation.from_matrix(self._poses[:, :3, :3])) if len(self._times) > 1 else None
 
     def __call__(self, timestamps_us: npt.ArrayLike) -> npt.NDArray[np.float64]:
-        """``[n]`` time stamps -> ``[n, 4, 4]`` poses."""
+        """The poses at some time stamps.
+
+        :param timestamps_us: ``[n]`` time stamps.
+        :return: ``[n, 4, 4]`` poses.
+        """
         times = np.clip(np.asarray(timestamps_us, dtype=np.float64).reshape(-1), self._times[0], self._times[-1])
         if self._slerp is None:
             return np.repeat(self._poses[:1], len(times), axis=0)
@@ -282,7 +332,14 @@ def uncompensate(
     body_to_global: PoseInterpolator,
 ) -> npt.NDArray[np.float64]:
     """Points compensated into the body frame at ``reference_us`` -> each point in the body frame at its own time
-    stamp, where the sensor measured it: ``p_i = T(t_i)^-1 T(t_ref) p``."""
+    stamp, where the sensor measured it: ``p_i = T(t_i)^-1 T(t_ref) p``.
+
+    :param xyz: ``[n, 3]`` points in the body frame at ``reference_us``.
+    :param point_ts: ``[n]`` time stamps of the points.
+    :param reference_us: Time the points are compensated to.
+    :param body_to_global: Poses of the body frame in the global frame.
+    :return: ``[n, 3]`` points, each in the body frame at its own time stamp.
+    """
     reference = body_to_global([reference_us])[0]
     in_global = xyz @ reference[:3, :3].T + reference[:3, 3]
     times, inverse = np.unique(point_ts, return_inverse=True)
@@ -313,9 +370,16 @@ def sweep_rays(
 ) -> Optional[SweepRays]:
     """The rays of one sweep in the window, ``None`` if fewer than ``MIN_POINTS_PER_SWEEP`` are left.
 
+    :param lidar: The sweep, its points in the IMU frame.
     :param reference_us: Time the points are motion compensated to, ``None`` if each point is in the IMU frame at its
         own time stamp.
+    :param imu_to_global: Poses of the IMU frame in the global frame.
+    :param imu_to_rig: ``imu -> rig`` as a 4x4 matrix.
+    :param sensor_to_rig: ``sensor -> rig`` of the exported lidar as a 4x4 matrix.
     :param ego_box: Centre and half extents of the padded ego box in the rig frame; points inside are dropped.
+    :param interval: The exported window ``[start, end]`` in microseconds; points outside are dropped.
+    :param max_range_m: Points farther from the sensor are dropped.
+    :return: The rays, or ``None``.
     """
     xyz = np.asarray(lidar.xyz, dtype=np.float64)
     point_ts = lidar.timestamps
@@ -345,16 +409,11 @@ def sweep_rays(
 
 
 def _matrices(poses: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
-    """``[n, 7]`` poses (x, y, z, qw, qx, qy, qz) as ``[n, 4, 4]`` matrices."""
+    """``[n, 7]`` poses, indexed by :class:`~py123d.geometry.PoseSE3Index`, as ``[n, 4, 4]`` matrices."""
     matrices = np.tile(np.eye(4), (len(poses), 1, 1))
-    matrices[:, :3, :3] = Rotation.from_quat(poses[:, [4, 5, 6, 3]]).as_matrix()
-    matrices[:, :3, 3] = poses[:, :3]
+    matrices[:, :3, :3] = get_rotation_matrices_from_quaternion_array(poses[:, PoseSE3Index.QUATERNION])
+    matrices[:, :3, 3] = poses[:, PoseSE3Index.XYZ]
     return matrices
-
-
-def _matrix(pose) -> npt.NDArray[np.float64]:
-    """A 123D ``PoseSE3`` as a 4x4 matrix."""
-    return _matrices(np.asarray(pose.array, dtype=np.float64)[None])[0]
 
 
 def _selected(requested: Optional[List[str]], available: List[str], kind: str) -> List[str]:
@@ -378,7 +437,7 @@ def _lidar_tables(log_dir: Path, lidars: List[str]) -> Dict[str, List[str]]:
 
 
 def _sweep_reference_us(
-    table, key: str, index: int, start_us: int, end_us: int, config: NCoreExportConfig
+    table: pa.Table, key: str, index: int, start_us: int, end_us: int, config: NCoreExportConfig
 ) -> Optional[int]:
     """Time the points of a sweep are compensated to, ``None`` if they are not (see ``lidar_compensated_to``)."""
     if config.lidar_compensated_to == "start":
@@ -393,7 +452,7 @@ def _sweep_reference_us(
     return None
 
 
-def _sweeps_in_window(table, key: str, interval: Tuple[int, int]) -> List[int]:
+def _sweeps_in_window(table: pa.Table, key: str, interval: Tuple[int, int]) -> List[int]:
     """Rows of a lidar table whose sweep lies in the window, in time order."""
     starts = table[f"{key}.timestamp_us"].to_numpy().astype(np.int64)
     ends = table[f"{key}.end_timestamp_us"].to_numpy().astype(np.int64)
@@ -431,7 +490,13 @@ def _check_lidar_tables(
 
 
 def export_log_to_ncore(log_dir: Path, output_dir: Path, config: NCoreExportConfig) -> Path:
-    """Export ``log_dir`` into ``<output_dir>/<sequence id>/``; returns the sequence JSON to hand to NuRec."""
+    """Export a 123D log, or the window of it that ``config`` selects, as an NCore V4 sequence.
+
+    :param log_dir: The 123D log: ``<logs root>/<split>/<log>``.
+    :param output_dir: The sequence is written to ``<output_dir>/<sequence id>/``.
+    :param config: What to export and how.
+    :return: The sequence JSON, the dataset path NuRec takes.
+    """
     log_dir = Path(log_dir)
     scene = ArrowSceneAPI(log_dir)
     camera_metadata = {metadata.camera_id.name.lower(): metadata for metadata in scene.get_camera_metadatas().values()}
@@ -455,8 +520,8 @@ def export_log_to_ncore(log_dir: Path, output_dir: Path, config: NCoreExportConf
     # Poses: the ego states of the window, as rig poses re-referenced to the levelled first pose.
     ego_metadata = scene.get_ego_state_se3_metadata()
     ego_size = np.array([ego_metadata.length, ego_metadata.width, ego_metadata.height])
-    center_to_imu = _matrix(ego_metadata.center_to_imu_se3)
-    rig_in_imu = rig_to_imu(_matrix(ego_metadata.rear_axle_to_imu_se3), center_to_imu, ego_metadata.height)
+    center_to_imu = ego_metadata.center_to_imu_se3.transformation_matrix
+    rig_in_imu = rig_to_imu(ego_metadata.rear_axle_to_imu_se3.transformation_matrix, center_to_imu, ego_metadata.height)
     imu_to_rig = np.linalg.inv(rig_in_imu)
     centre_in_rig = (imu_to_rig @ center_to_imu)[:3, 3]
     ego = get_modality_table(log_dir, "ego_state_se3")
@@ -516,10 +581,12 @@ def export_log_to_ncore(log_dir: Path, output_dir: Path, config: NCoreExportConf
     poses.store_static_pose(source_frame_id="world", target_frame_id="world_global", pose=world_to_global)
     lidar_frames = {}
     for camera in cameras:
-        camera_to_rig = imu_to_rig @ _matrix(camera_metadata[camera].camera_to_imu_se3)
+        camera_to_rig = imu_to_rig @ camera_metadata[camera].camera_to_imu_se3.transformation_matrix
         poses.store_static_pose(source_frame_id=camera, target_frame_id="rig", pose=camera_to_rig.astype(np.float32))
     for lidar in lidars:
-        lidar_frames[lidar] = lidar_sensor_frame(imu_to_rig @ _matrix(lidar_metadata[lidar].lidar_to_imu_se3))
+        lidar_frames[lidar] = lidar_sensor_frame(
+            imu_to_rig @ lidar_metadata[lidar].lidar_to_imu_se3.transformation_matrix
+        )
         poses.store_static_pose(
             source_frame_id=lidar, target_frame_id="rig", pose=lidar_frames[lidar].astype(np.float32)
         )
@@ -724,8 +791,10 @@ def _cuboid_observations(
                 unmapped.add(observation.class_id)
             observations.append(observation)
             if limit is not None and attributes.label.to_default() == DefaultBoxDetectionLabel.TWO_WHEELER:
-                first, first_us, _, near = two_wheelers.get(token, (box[:3], int(timestamp), int(timestamp), True))
-                near = near and bool(np.linalg.norm(box[:3] - first) <= limit)
+                first, first_us, _, near = two_wheelers.get(
+                    token, (box[BoundingBoxSE3Index.XYZ], int(timestamp), int(timestamp), True)
+                )
+                near = near and bool(np.linalg.norm(box[BoundingBoxSE3Index.XYZ] - first) <= limit)
                 two_wheelers[token] = (first, first_us, int(timestamp), near)
     if unreadable:
         logger.warning(f"cuboids: {unreadable} box frames in the window could not be read and are left out")
