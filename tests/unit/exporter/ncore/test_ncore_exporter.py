@@ -13,12 +13,24 @@ from py123d.datatypes.sensors.ftheta_camera import FThetaCameraMetadata, FThetaI
 from py123d.exporter.ncore.ncore_exporter import (  # noqa: E402
     NUREC_CLASS_NAMES,
     NCoreExportConfig,
+    PoseInterpolator,
     cuboid_observation,
     level_world,
     lidar_sensor_frame,
+    nurec_class_name,
+    rig_to_imu,
     scaled_ftheta_parameters,
+    uncompensate,
 )
 from py123d.geometry import PoseSE3  # noqa: E402
+from py123d.parser.registry import (  # noqa: E402
+    AV2SensorBoxDetectionLabel,
+    NuPlanBoxDetectionLabel,
+    NuScenesBoxDetectionLabel,
+    PandasetBoxDetectionLabel,
+    PhysicalAIAVBoxDetectionLabel,
+    WODPerceptionBoxDetectionLabel,
+)
 
 
 def _pose(yaw: float, pitch: float, roll: float, translation) -> np.ndarray:
@@ -86,7 +98,9 @@ def test_a_box_is_placed_in_the_levelled_world_with_its_class_renamed():
     box = np.array(
         [100.0, 60.0, 3.0, np.cos(np.pi / 4), 0.0, 0.0, np.sin(np.pi / 4), 4.5, 1.9, 1.6]
     )  # heading: global y
-    observation = cuboid_observation("track_7", "CAR", box, 1_000, np.linalg.inv(world_to_global), NCoreExportConfig())
+    observation = cuboid_observation(
+        "track_7", PandasetBoxDetectionLabel.CAR, box, 1_000, np.linalg.inv(world_to_global), NCoreExportConfig()
+    )
     assert observation.bbox3.centroid == pytest.approx((10.0, 0.0, 1.0))
     assert observation.bbox3.rot == pytest.approx((0.0, 0.0, 0.0), abs=1e-9)
     assert observation.bbox3.dim == pytest.approx((4.5, 1.9, 1.6))
@@ -96,8 +110,65 @@ def test_a_box_is_placed_in_the_levelled_world_with_its_class_renamed():
 
 def test_an_unmapped_class_keeps_its_lower_case_name():
     box = np.array([0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0])
-    observation = cuboid_observation("t", "TRAFFIC_CONE", box, 0, np.eye(4), NCoreExportConfig())
+    observation = cuboid_observation("t", NuPlanBoxDetectionLabel.TRAFFIC_CONE, box, 0, np.eye(4), NCoreExportConfig())
     assert observation.class_id == "traffic_cone"
+
+
+@pytest.mark.parametrize(
+    "label, class_name",
+    [
+        (NuScenesBoxDetectionLabel.VEHICLE_CAR, "automobile"),
+        (NuScenesBoxDetectionLabel.HUMAN_PEDESTRIAN_ADULT, "pedestrian"),
+        (NuScenesBoxDetectionLabel.VEHICLE_MOTORCYCLE, "bicycle"),
+        (NuPlanBoxDetectionLabel.VEHICLE, "automobile"),
+        (WODPerceptionBoxDetectionLabel.TYPE_VEHICLE, "automobile"),
+        (AV2SensorBoxDetectionLabel.REGULAR_VEHICLE, "automobile"),
+        (PhysicalAIAVBoxDetectionLabel.PERSON, "pedestrian"),
+        (PhysicalAIAVBoxDetectionLabel.HEAVY_TRUCK, "heavy_truck"),  # already a NuRec name
+        (PandasetBoxDetectionLabel.CAR, "automobile"),  # renamed through cuboid_class_names
+    ],
+)
+def test_the_labels_of_every_dataset_get_a_nurec_class(label, class_name):
+    assert nurec_class_name(label, NUREC_CLASS_NAMES) == class_name
+
+
+def test_the_rig_is_the_rear_axle_on_the_ground():
+    rear_axle_to_imu = _pose(0.0, 0.0, 0.0, [-1.3, 0.0, -0.2])  # the IMU 1.3 m ahead of the axle, 0.2 m above it
+    center_to_imu = _pose(0.0, 0.0, 0.0, [0.1, 0.0, 0.35])  # the box centre 0.55 m above the axle
+    rig = rig_to_imu(rear_axle_to_imu, center_to_imu, height=1.5)
+    assert rig[:3, 3] == pytest.approx([-1.3, 0.0, -0.2 - 0.2])  # 0.75 m below the centre
+    assert rig[:3, :3] == pytest.approx(np.eye(3))
+
+
+def test_the_rig_of_an_imu_on_the_ground_at_the_rear_axle_is_the_imu():
+    rig = rig_to_imu(np.eye(4), _pose(0.0, 0.0, 0.0, [1.3, 0.0, 0.75]), height=1.5)  # KE:SAI's ego metadata
+    assert rig == pytest.approx(np.eye(4))
+
+
+def _turning_trajectory() -> PoseInterpolator:
+    times = np.arange(0, 200_001, 50_000)
+    poses = np.stack([_pose(0.4 * t / 1e6, 0.0, 0.0, [15.0 * t / 1e6, 0.0, 0.0]) for t in times])
+    return PoseInterpolator(times, poses)
+
+
+def test_the_pose_interpolator_is_linear_in_position_and_clamped():
+    poses = _turning_trajectory()
+    assert poses([25_000])[0][:3, 3] == pytest.approx([0.375, 0.0, 0.0])
+    assert np.arctan2(poses([25_000])[0][1, 0], poses([25_000])[0][0, 0]) == pytest.approx(0.01)
+    assert poses([-10, 900_000])[:, 0, 3] == pytest.approx([0.0, 3.0])
+
+
+def test_uncompensate_puts_every_point_where_the_sensor_saw_it():
+    poses = _turning_trajectory()
+    rng = np.random.default_rng(0)
+    point_ts = rng.integers(0, 100_000, 50)
+    world = rng.uniform(-20.0, 20.0, (50, 3))  # static points in the global frame
+    reference = poses([50_000])[0]
+    compensated = (world - reference[:3, 3]) @ reference[:3, :3]  # all in the body frame at 50 ms
+    raw = uncompensate(compensated, point_ts, 50_000, poses)
+    at_point_time = poses(point_ts)
+    assert np.einsum("nij,nj->ni", at_point_time[:, :3, :3], raw) + at_point_time[:, :3, 3] == pytest.approx(world)
+    assert not np.allclose(raw, compensated)
 
 
 def test_moving_classes_get_the_names_of_nurec_s_layers():

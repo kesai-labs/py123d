@@ -6,23 +6,34 @@ track observations. The 123D log is only read. Needs the ``ncore`` extra.
 
 Conventions of the exported sequence:
 
+- **Rig frame.** NCore's ``rig`` (AlpaSim: "the center of the rear axle, projected onto the ground plane") is the 123D
+  rear axle frame (``rear_axle_to_imu_se3``) moved down to the bottom of the ego box. Poses, sensor extrinsics, lidar
+  points and the ``vehicle-bbox`` are written relative to it. For a log whose IMU frame is already there (rear axle
+  at the IMU, box centre half the box height above it) the rig is the IMU frame.
 - **World frame.** The NCore ``world`` is the rig pose of the first exported ego state with its yaw only, so z points
   up and the trajectory starts at the origin; ``world -> world_global`` stores that pose, the link back into the
   global frame of the log.
 - **Cameras.** F-theta cameras only. Images are scaled by ``image_scale`` (area interpolation) and the intrinsics are
   scaled with them. A frame spans ``[time stamp, time stamp + rolling_shutter_us]``: 123D stamps the start of the
   top-to-bottom readout and has no field for its duration.
-- **Lidars.** 123D stores lidar points in the rig frame, not motion compensated, with a time stamp per point. They are
-  written as rays (direction and distance in the sensor frame) with those time stamps, so NCore compensates the motion
-  itself. Returns inside the padded ego box and beyond ``max_range_m`` are dropped. A lidar whose boresight is not
-  vertical (a solid-state unit) gets a sensor frame with x along its horizontal boresight and z up; a spinning lidar
-  keeps its own frame. No lidar intrinsics are written (model-free lidar in NuRec).
+- **Lidars.** NCore takes rays as the sensor measured them, each with its time stamp, and compensates the motion
+  itself. 123D stores lidar points in the IMU frame, either as measured (each point in the frame at its own time
+  stamp) or motion compensated into the frame at one time. The points of a compensated sweep are moved back to where
+  the sensor measured them, with the ego poses of the log; a sweep without per-point time stamps is written with every
+  point at its compensation time. The compensation time comes from ``lidar_compensated_to``, or else from the sweep's
+  load kwargs (``target_timestamp_us``, written by parsers that compensate on load, as ZOD's). The points of a merged
+  lidar table are split per sensor by their lidar ids. Returns inside the padded ego box and beyond ``max_range_m`` are
+  dropped. A lidar whose boresight is not vertical (a solid-state unit) gets a sensor frame with x along its horizontal
+  boresight and z up; a spinning lidar keeps its own frame. No lidar intrinsics are written (model-free lidar in
+  NuRec).
 - **Cuboids.** One observation per box and box frame, anchored in ``world`` at the time stamp of the frame, with
-  ``LabelSource.AUTOLABEL``. Class names are the lower-case names of the log's box labels, renamed through
-  ``cuboid_class_names``: NuRec assigns a track to a layer by an exact match of its class name against the layer's
-  ``label_classes`` (``automobile``, ``heavy_truck``, ...), a name it does not know drops the track. Two-wheelers that
-  never move more than ``parked_two_wheeler_m`` in the window are left out: NuRec treats every two-wheeler as moving,
-  a parked one belongs to the background.
+  ``LabelSource.AUTOLABEL``. NuRec assigns a track to a layer by an exact match of its class name against the layer's
+  ``label_classes`` (``automobile``, ``heavy_truck``, ...); a name it does not know drops the track. The class name is
+  the lower-case name of the box label renamed through ``cuboid_class_names``, kept if it already is a NuRec name
+  there, or else the NuRec name of the label's default class (vehicle, train, two-wheeler, person); other labels keep
+  their lower-case name.
+  Two-wheelers seen for at least ``parked_two_wheeler_min_s`` that never move more than ``parked_two_wheeler_m`` in
+  the window are left out: NuRec treats every two-wheeler as moving, a parked one belongs to the background.
 """
 
 from __future__ import annotations
@@ -49,13 +60,15 @@ from ncore.data.v4 import (
 )
 from ncore.impl.common.transformations import HalfClosedInterval
 from ncore.impl.data.v4.types import ComponentGroupAssignments
-from scipy.spatial.transform import Rotation
+from scipy.spatial.transform import Rotation, Slerp
 from upath import UPath
 
 from py123d.api.scene.arrow.arrow_scene_api import ArrowSceneAPI
 from py123d.api.scene.arrow.modalities.sync_utils import get_modality_table
-from py123d.datatypes.detections.box_detection_label import DefaultBoxDetectionLabel
+from py123d.api.scene.arrow.modalities.utils import all_columns_in_schema
+from py123d.datatypes.detections.box_detection_label import BoxDetectionLabel, DefaultBoxDetectionLabel
 from py123d.datatypes.sensors.ftheta_camera import FThetaCameraMetadata
+from py123d.datatypes.sensors.lidar import Lidar, LidarID, get_individual_lidar
 
 logger = logging.getLogger(__name__)
 
@@ -76,9 +89,21 @@ NUREC_CLASS_NAMES: Dict[str, str] = {
     "traffic_officer": "pedestrian",
 }
 
+#: NuRec class names of the default classes, for box labels whose name is not in ``cuboid_class_names``
+#: (``VEHICLE_CAR``, ``TYPE_VEHICLE``, ``HUMAN_PEDESTRIAN_ADULT``, ...).
+NUREC_DEFAULT_CLASS_NAMES: Dict[DefaultBoxDetectionLabel, str] = {
+    DefaultBoxDetectionLabel.VEHICLE: "automobile",
+    DefaultBoxDetectionLabel.TRAIN: "train_or_tram_car",
+    DefaultBoxDetectionLabel.TWO_WHEELER: "bicycle",
+    DefaultBoxDetectionLabel.PERSON: "pedestrian",
+}
+
 EGO_BOX_PADDING_M = np.array([0.3, 0.2, 0.6])  # half extents added to the ego box when dropping self returns
 MIN_LIDAR_RANGE_M = 0.5
 MIN_POINTS_PER_SWEEP = 100
+MERGED_LIDAR = LidarID.LIDAR_MERGED.serialize()  # "lidar_merged"
+#: columns the box reader needs; a table without one of them reads as no boxes at all
+BOX_COLUMNS = ["timestamp_us", "bounding_box_se3", "track_token", "label", "velocity_3d", "num_lidar_points"]
 
 
 @dataclass
@@ -92,10 +117,10 @@ class NCoreExportConfig:
     """Length of the window in seconds; ``None`` exports to the end of the log."""
 
     cameras: Optional[List[str]] = None
-    """Camera ids to export (``"ftcam_f0"``); ``None`` exports every camera of the log."""
+    """Camera ids to export (``"ftcam_f0"``); ``None`` exports every camera of the log, ``[]`` none."""
 
     lidars: Optional[List[str]] = None
-    """Lidar ids to export (``"lidar_top"``); ``None`` exports every lidar of the log."""
+    """Lidar ids to export (``"lidar_top"``); ``None`` exports every lidar of the log, ``[]`` none."""
 
     image_scale: float = 0.5
     jpeg_quality: int = 93
@@ -103,6 +128,11 @@ class NCoreExportConfig:
 
     rolling_shutter_us: int = 0
     """Readout duration of the cameras in microseconds, which 123D does not store; 0 for a global shutter."""
+
+    lidar_compensated_to: Optional[str] = None
+    """Time the log's lidar points are motion compensated to: ``"start"`` or ``"end"`` of the sweep. ``None`` takes
+    the time from the sweep's load kwargs (``target_timestamp_us``) if they have it, and otherwise takes every point
+    as measured at its own time stamp; a log without per-point time stamps then needs this option."""
 
     sequence_id: Optional[str] = None
     """Name of the sequence; default ``<dataset>_<log name>_s<start>_d<duration>``."""
@@ -117,6 +147,10 @@ class NCoreExportConfig:
     """Two-wheelers that stay within this distance (in metres) of their first box in the window are parked and left
     out; ``None`` exports them too."""
 
+    parked_two_wheeler_min_s: float = 1.0
+    """A two-wheeler is only taken for parked if its boxes in the window span at least this many seconds; one seen
+    for less is exported, as it may be moving slowly."""
+
 
 def level_world(first_rig_to_global: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
     """The world frame of the sequence in the global frame: the first rig pose with its yaw only (z up)."""
@@ -124,6 +158,17 @@ def level_world(first_rig_to_global: npt.NDArray[np.float64]) -> npt.NDArray[np.
     yaw = Rotation.from_matrix(world[:3, :3]).as_euler("ZYX")[0]
     world[:3, :3] = Rotation.from_euler("Z", yaw).as_matrix()
     return world
+
+
+def rig_to_imu(
+    rear_axle_to_imu: npt.NDArray[np.float64], center_to_imu: npt.NDArray[np.float64], height: float
+) -> npt.NDArray[np.float64]:
+    """The NCore rig in the 123D IMU frame: the rear axle frame moved along its z axis to the bottom of the ego box
+    (the box centre lies ``height / 2`` above the ground)."""
+    centre_in_rear_axle = np.linalg.inv(rear_axle_to_imu) @ center_to_imu
+    to_ground = np.eye(4)
+    to_ground[2, 3] = centre_in_rear_axle[2, 3] - height / 2
+    return rear_axle_to_imu @ to_ground
 
 
 def lidar_sensor_frame(lidar_to_rig: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
@@ -167,9 +212,21 @@ def scaled_ftheta_parameters(metadata: FThetaCameraMetadata, scale: float) -> FT
     )
 
 
+def nurec_class_name(label: BoxDetectionLabel, class_names: Dict[str, str]) -> str:
+    """The NuRec class name of a box label: its lower-case name renamed through ``class_names``, kept if it is one of
+    the NuRec names there (PAI's ``heavy_truck``), else the NuRec name of its default class, else its lower-case name
+    (a class NuRec does not move)."""
+    name = label.name.lower()
+    if name in class_names:
+        return class_names[name]
+    if name in class_names.values():
+        return name
+    return NUREC_DEFAULT_CLASS_NAMES.get(label.to_default(), name)
+
+
 def cuboid_observation(
     track_token: str,
-    label_name: str,
+    label: BoxDetectionLabel,
     box_global: npt.NDArray[np.float64],
     timestamp_us: int,
     global_to_world: npt.NDArray[np.float64],
@@ -180,10 +237,9 @@ def cuboid_observation(
     qw, qx, qy, qz = box_global[3:7]
     rotation = global_to_world[:3, :3] @ Rotation.from_quat([qx, qy, qz, qw]).as_matrix()
     yaw = float(np.arctan2(rotation[1, 0], rotation[0, 0]))
-    name = label_name.lower()
     return CuboidTrackObservation(
         track_id=track_token,
-        class_id=config.cuboid_class_names.get(name, name),
+        class_id=nurec_class_name(label, config.cuboid_class_names),
         timestamp_us=timestamp_us,
         reference_frame_id="world",
         reference_frame_timestamp_us=timestamp_us,
@@ -195,8 +251,94 @@ def cuboid_observation(
     )
 
 
-def _stems(log_dir: Path, prefix: str) -> List[str]:
-    return sorted(path.name[len(prefix) : -len(".arrow")] for path in log_dir.glob(f"{prefix}*.arrow"))
+class PoseInterpolator:
+    """Poses of a trajectory at any time: translation linear, rotation slerp, clamped to the first and last pose."""
+
+    def __init__(self, timestamps_us: npt.NDArray[np.int64], poses: npt.NDArray[np.float64]) -> None:
+        timestamps_us, first = np.unique(np.asarray(timestamps_us, dtype=np.int64), return_index=True)
+        self._times = timestamps_us.astype(np.float64)
+        self._poses = poses[first]
+        self._slerp = Slerp(self._times, Rotation.from_matrix(self._poses[:, :3, :3])) if len(self._times) > 1 else None
+
+    def __call__(self, timestamps_us: npt.ArrayLike) -> npt.NDArray[np.float64]:
+        """``[n]`` time stamps -> ``[n, 4, 4]`` poses."""
+        times = np.clip(np.asarray(timestamps_us, dtype=np.float64).reshape(-1), self._times[0], self._times[-1])
+        if self._slerp is None:
+            return np.repeat(self._poses[:1], len(times), axis=0)
+        poses = np.tile(np.eye(4), (len(times), 1, 1))
+        poses[:, :3, :3] = self._slerp(times).as_matrix()
+        for axis in range(3):
+            poses[:, axis, 3] = np.interp(times, self._times, self._poses[:, axis, 3])
+        return poses
+
+
+def uncompensate(
+    xyz: npt.NDArray[np.float64],
+    point_ts: npt.NDArray[np.int64],
+    reference_us: int,
+    body_to_global: PoseInterpolator,
+) -> npt.NDArray[np.float64]:
+    """Points compensated into the body frame at ``reference_us`` -> each point in the body frame at its own time
+    stamp, where the sensor measured it: ``p_i = T(t_i)^-1 T(t_ref) p``."""
+    reference = body_to_global([reference_us])[0]
+    in_global = xyz @ reference[:3, :3].T + reference[:3, 3]
+    times, inverse = np.unique(point_ts, return_inverse=True)
+    poses = body_to_global(times)[inverse.reshape(-1)]
+    return np.einsum("nji,nj->ni", poses[:, :3, :3], in_global - poses[:, :3, 3])
+
+
+@dataclass
+class SweepRays:
+    """One lidar sweep as NCore rays, sorted by time: unit directions and distances in the sensor frame."""
+
+    direction: npt.NDArray[np.float32]
+    distance_m: npt.NDArray[np.float32]
+    timestamp_us: npt.NDArray[np.int64]
+    intensity: npt.NDArray[np.float32]
+    frame_us: Tuple[int, int]
+
+
+def sweep_rays(
+    lidar: Lidar,
+    reference_us: Optional[int],
+    imu_to_global: PoseInterpolator,
+    imu_to_rig: npt.NDArray[np.float64],
+    sensor_to_rig: npt.NDArray[np.float64],
+    ego_box: Tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]],
+    interval: Tuple[int, int],
+    max_range_m: float,
+) -> Optional[SweepRays]:
+    """The rays of one sweep in the window, ``None`` if fewer than ``MIN_POINTS_PER_SWEEP`` are left.
+
+    :param reference_us: Time the points are motion compensated to, ``None`` if each point is in the IMU frame at its
+        own time stamp.
+    :param ego_box: Centre and half extents of the padded ego box in the rig frame; points inside are dropped.
+    """
+    xyz = np.asarray(lidar.xyz, dtype=np.float64)
+    point_ts = lidar.timestamps
+    if point_ts is None:
+        assert reference_us is not None, "a sweep without per-point time stamps needs its compensation time"
+        point_ts = np.full(len(xyz), reference_us, dtype=np.int64)
+    elif reference_us is not None:
+        xyz = uncompensate(xyz, point_ts, reference_us, imu_to_global)
+    intensity = lidar.intensity
+    intensity = np.zeros(len(xyz), np.float32) if intensity is None else np.asarray(intensity, np.float32) / 255.0
+
+    xyz_rig = xyz @ imu_to_rig[:3, :3].T + imu_to_rig[:3, 3]
+    points = (xyz_rig - sensor_to_rig[:3, 3]) @ sensor_to_rig[:3, :3]  # rig -> sensor
+    distance = np.linalg.norm(points, axis=1)
+    keep = ~np.all(np.abs(xyz_rig - ego_box[0]) < ego_box[1], axis=1)
+    keep &= (distance > MIN_LIDAR_RANGE_M) & (distance < max_range_m)
+    keep &= (point_ts >= interval[0]) & (point_ts <= interval[1])
+    if keep.sum() < MIN_POINTS_PER_SWEEP:
+        return None
+    order = np.flatnonzero(keep)[np.argsort(point_ts[keep], kind="stable")]
+    points, distance, point_ts, intensity = points[order], distance[order], point_ts[order], intensity[order]
+    direction = (points / distance[:, None]).astype(np.float32)
+    direction /= np.linalg.norm(direction, axis=1, keepdims=True)
+    frame_start = max(min(lidar.timestamp.time_us, int(point_ts[0])), interval[0])
+    frame_end = min(max(lidar.timestamp_end.time_us, int(point_ts[-1])), interval[1])
+    return SweepRays(direction, distance.astype(np.float32), point_ts, intensity, (frame_start, frame_end))
 
 
 def _matrices(poses: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
@@ -207,35 +349,129 @@ def _matrices(poses: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
     return matrices
 
 
+def _matrix(pose) -> npt.NDArray[np.float64]:
+    """A 123D ``PoseSE3`` as a 4x4 matrix."""
+    return _matrices(np.asarray(pose.array, dtype=np.float64)[None])[0]
+
+
+def _selected(requested: Optional[List[str]], available: List[str], kind: str) -> List[str]:
+    """The sensors to export: all of the log's for ``None``; an id the log does not have is an error."""
+    if requested is None:
+        return available
+    unknown = [sensor for sensor in requested if sensor not in available]
+    if unknown:
+        raise ValueError(f"the log has no {kind} {unknown}; its {kind}s: {available}")
+    return list(requested)
+
+
+def _lidar_tables(log_dir: Path, lidars: List[str]) -> Dict[str, List[str]]:
+    """Table stem -> the exported lidars stored in it: all in ``lidar_merged`` if the log has that table, otherwise
+    each in its own."""
+    if not lidars:
+        return {}
+    if get_modality_table(log_dir, f"lidar.{MERGED_LIDAR}") is not None:
+        return {MERGED_LIDAR: list(lidars)}
+    return {lidar: [lidar] for lidar in lidars}
+
+
+def _sweep_reference_us(
+    table, key: str, index: int, start_us: int, end_us: int, config: NCoreExportConfig
+) -> Optional[int]:
+    """Time the points of a sweep are compensated to, ``None`` if they are not (see ``lidar_compensated_to``)."""
+    if config.lidar_compensated_to == "start":
+        return start_us
+    if config.lidar_compensated_to == "end":
+        return end_us
+    if f"{key}.kwargs" in table.column_names:
+        kwargs = table[f"{key}.kwargs"][index].as_py()
+        target_us = None if kwargs is None else json.loads(kwargs).get("target_timestamp_us")
+        if target_us is not None:
+            return int(target_us)
+    return None
+
+
+def _sweeps_in_window(table, key: str, interval: Tuple[int, int]) -> List[int]:
+    """Rows of a lidar table whose sweep lies in the window, in time order."""
+    starts = table[f"{key}.timestamp_us"].to_numpy().astype(np.int64)
+    ends = table[f"{key}.end_timestamp_us"].to_numpy().astype(np.int64)
+    return [int(i) for i in np.argsort(starts, kind="stable") if starts[i] >= interval[0] and ends[i] <= interval[1]]
+
+
+def _check_lidar_tables(
+    scene: ArrowSceneAPI,
+    log_dir: Path,
+    tables: Dict[str, List[str]],
+    interval: Tuple[int, int],
+    config: NCoreExportConfig,
+) -> None:
+    """Fails before anything is written if the first readable sweep of a table can be neither split per sensor nor
+    placed in time."""
+    for stem, lidars in tables.items():
+        key = f"lidar.{stem}"
+        table = get_modality_table(log_dir, key)
+        for index in _sweeps_in_window(table, key, interval):
+            start, end = (
+                int(table[f"{key}.timestamp_us"][index].as_py()),
+                int(table[f"{key}.end_timestamp_us"][index].as_py()),
+            )
+            sweep = scene.get_lidar_at_timestamp(start, stem, criteria="exact")
+            if sweep is None:
+                continue
+            if stem == MERGED_LIDAR and sweep.ids is None and len(sweep.lidar_metadatas) > 1:
+                raise ValueError(f"{key} has no per-point lidar ids: its points cannot be split into {lidars}")
+            if sweep.timestamps is None and _sweep_reference_us(table, key, index, start, end, config) is None:
+                raise ValueError(
+                    f"{key} has no per-point time stamps: set config.lidar_compensated_to to the time its points "
+                    f"are motion compensated to ('start' or 'end' of the sweep)"
+                )
+            break
+
+
 def export_log_to_ncore(log_dir: Path, output_dir: Path, config: NCoreExportConfig) -> Path:
     """Export ``log_dir`` into ``<output_dir>/<sequence id>/``; returns the sequence JSON to hand to NuRec."""
     log_dir = Path(log_dir)
     scene = ArrowSceneAPI(log_dir)
-    cameras = config.cameras or _stems(log_dir, "camera.")
-    lidars = config.lidars or _stems(log_dir, "lidar.")
     camera_metadata = {metadata.camera_id.name.lower(): metadata for metadata in scene.get_camera_metadatas().values()}
     lidar_metadata = {metadata.lidar_id.name.lower(): metadata for metadata in scene.get_lidar_metadatas().values()}
+    cameras = _selected(config.cameras, sorted(camera_metadata), "camera")
+    lidars = _selected(config.lidars, sorted(lidar_metadata), "lidar")
+    if config.lidar_compensated_to not in (None, "start", "end"):
+        raise ValueError(f"lidar_compensated_to must be 'start', 'end' or None, not {config.lidar_compensated_to!r}")
     for camera in cameras:
         if not isinstance(camera_metadata[camera], FThetaCameraMetadata):
             raise NotImplementedError(f"camera {camera}: only F-theta cameras are exported")
+    has_boxes = (log_dir / "box_detections_se3.arrow").is_file()
+    if has_boxes:
+        if scene.get_box_detections_se3_metadata() is None:  # e.g. its label class cannot be imported
+            raise ValueError("box_detections_se3.arrow cannot be read: see the warning of the scene API above")
+        box_table = get_modality_table(log_dir, "box_detections_se3")
+        missing = [c for c in BOX_COLUMNS if not all_columns_in_schema(box_table, [f"box_detections_se3.{c}"])]
+        if missing:
+            raise ValueError(f"box_detections_se3 lacks the columns {missing}; convert the log again")
 
-    # Poses: the ego states of the window, re-referenced to the levelled first pose.
+    # Poses: the ego states of the window, as rig poses re-referenced to the levelled first pose.
+    ego_metadata = scene.get_ego_state_se3_metadata()
+    ego_size = np.array([ego_metadata.length, ego_metadata.width, ego_metadata.height])
+    center_to_imu = _matrix(ego_metadata.center_to_imu_se3)
+    rig_in_imu = rig_to_imu(_matrix(ego_metadata.rear_axle_to_imu_se3), center_to_imu, ego_metadata.height)
+    imu_to_rig = np.linalg.inv(rig_in_imu)
+    centre_in_rig = (imu_to_rig @ center_to_imu)[:3, 3]
     ego = get_modality_table(log_dir, "ego_state_se3")
     ego_ts = ego["ego_state_se3.timestamp_us"].to_numpy().astype(np.int64)
+    imu_to_global = _matrices(ego["ego_state_se3.imu_se3"].combine_chunks().values.to_numpy().reshape(-1, 7))
     window_start = int(ego_ts[0] + config.start_s * 1e6)
     window_end = int(ego_ts[-1]) if config.duration_s is None else int(window_start + config.duration_s * 1e6)
     in_window = (ego_ts >= window_start) & (ego_ts <= window_end)
     pose_ts = ego_ts[in_window]
-    rig_to_global = _matrices(ego["ego_state_se3.imu_se3"].combine_chunks().values.to_numpy().reshape(-1, 7)[in_window])
+    rig_to_global = imu_to_global[in_window] @ rig_in_imu
     t_start, t_end = int(pose_ts[0]), int(pose_ts[-1])  # the sequence spans the poses, both ends included
     world_to_global = level_world(rig_to_global[0])
     global_to_world = np.linalg.inv(world_to_global)
+    lidar_tables = _lidar_tables(log_dir, lidars)
+    _check_lidar_tables(scene, log_dir, lidar_tables, (t_start, t_end), config)
 
     duration = (t_end - t_start) / 1e6 if config.duration_s is None else config.duration_s
     sequence_id = config.sequence_id or f"{scene.dataset}_{log_dir.name}_s{config.start_s:g}_d{duration:g}"
-    ego_metadata = scene.get_ego_state_se3_metadata()
-    centre_in_rig = np.asarray(ego_metadata.center_to_imu_se3.array, dtype=np.float64)[:3]
-    ego_size = np.array([ego_metadata.length, ego_metadata.width, ego_metadata.height])
     groups = ComponentGroupAssignments.create(
         camera_ids=cameras,
         lidar_ids=lidars,
@@ -277,13 +513,10 @@ def export_log_to_ncore(log_dir: Path, output_dir: Path, config: NCoreExportConf
     poses.store_static_pose(source_frame_id="world", target_frame_id="world_global", pose=world_to_global)
     lidar_frames = {}
     for camera in cameras:
-        camera_to_rig = _matrices(np.asarray(camera_metadata[camera].camera_to_imu_se3.array, dtype=np.float64)[None])[
-            0
-        ]
+        camera_to_rig = imu_to_rig @ _matrix(camera_metadata[camera].camera_to_imu_se3)
         poses.store_static_pose(source_frame_id=camera, target_frame_id="rig", pose=camera_to_rig.astype(np.float32))
     for lidar in lidars:
-        lidar_to_rig = _matrices(np.asarray(lidar_metadata[lidar].lidar_to_imu_se3.array, dtype=np.float64)[None])[0]
-        lidar_frames[lidar] = lidar_sensor_frame(lidar_to_rig)
+        lidar_frames[lidar] = lidar_sensor_frame(imu_to_rig @ _matrix(lidar_metadata[lidar].lidar_to_imu_se3))
         poses.store_static_pose(
             source_frame_id=lidar, target_frame_id="rig", pose=lidar_frames[lidar].astype(np.float32)
         )
@@ -303,9 +536,14 @@ def export_log_to_ncore(log_dir: Path, output_dir: Path, config: NCoreExportConf
 
     for camera in cameras:
         _write_camera(writer, groups, scene, log_dir, camera, (t_start, t_end), config)
-    ego_box = (centre_in_rig, ego_size / 2 + EGO_BOX_PADDING_M)
-    for lidar in lidars:
-        _write_lidar(writer, groups, scene, log_dir, lidar, lidar_frames[lidar], (t_start, t_end), ego_box, config)
+    lidar_geometry = _LidarGeometry(
+        imu_to_global=PoseInterpolator(ego_ts, imu_to_global),
+        imu_to_rig=imu_to_rig,
+        sensor_to_rig=lidar_frames,
+        ego_box=(centre_in_rig, ego_size / 2 + EGO_BOX_PADDING_M),
+    )
+    for stem, stem_lidars in lidar_tables.items():
+        _write_lidars(writer, groups, scene, log_dir, stem, stem_lidars, lidar_geometry, (t_start, t_end), config)
 
     # NCore expects a (possibly empty) default cuboids component; the labels of the log go into their own component.
     default_cuboids = writer.register_component_writer(
@@ -314,7 +552,7 @@ def export_log_to_ncore(log_dir: Path, output_dir: Path, config: NCoreExportConf
         group_name=groups.cuboid_track_observations_component_group,
     )
     default_cuboids.store_observations([])
-    if (log_dir / "box_detections_se3.arrow").is_file():
+    if has_boxes:
         observations = _cuboid_observations(scene, log_dir, (t_start, t_end), global_to_world, config)
         cuboids = writer.register_component_writer(
             CuboidsComponent.Writer, component_instance_name=config.cuboid_instance, group_name=config.cuboid_instance
@@ -344,12 +582,15 @@ def _write_camera(
     component = writer.register_component_writer(
         CameraSensorComponent.Writer, component_instance_name=camera, group_name=groups.camera_component_groups[camera]
     )
-    count = 0
+    count, unreadable = 0, 0
     for start in starts:
         end = int(start) + config.rolling_shutter_us
         if start < interval[0] or end > interval[1]:
             continue
         frame = scene.get_camera_at_timestamp(int(start), camera, criteria="exact")
+        if frame is None:  # a row without image data
+            unreadable += 1
+            continue
         image = np.asarray(frame.image)
         if config.image_scale != 1.0:
             size = (int(round(image.shape[1] * config.image_scale)), int(round(image.shape[0] * config.image_scale)))
@@ -366,60 +607,88 @@ def _write_camera(
             generic_meta_data={"exposure_factor": exposure},
         )
         count += 1
+    if unreadable:
+        logger.warning(f"camera {camera}: {unreadable} frames in the window have no image and are left out")
     logger.info(f"camera {camera}: {count} frames")
 
 
-def _write_lidar(
+@dataclass
+class _LidarGeometry:
+    imu_to_global: PoseInterpolator
+    imu_to_rig: npt.NDArray[np.float64]
+    sensor_to_rig: Dict[str, npt.NDArray[np.float64]]
+    ego_box: Tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]
+
+
+def _write_lidars(
     writer: SequenceComponentGroupsWriter,
     groups: ComponentGroupAssignments,
     scene: ArrowSceneAPI,
     log_dir: Path,
-    lidar: str,
-    sensor_to_rig: npt.NDArray[np.float64],
+    stem: str,
+    lidars: List[str],
+    geometry: _LidarGeometry,
     interval: Tuple[int, int],
-    ego_box: Tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]],
     config: NCoreExportConfig,
 ) -> None:
-    key = f"lidar.{lidar}"
+    """Writes the lidars stored in the table ``lidar.<stem>``: one sensor, or several merged ones read once a sweep."""
+    key = f"lidar.{stem}"
     table = get_modality_table(log_dir, key)
-    starts = table[f"{key}.timestamp_us"].to_numpy().astype(np.int64)
-    ends = table[f"{key}.end_timestamp_us"].to_numpy().astype(np.int64)
-    component = writer.register_component_writer(
-        LidarSensorComponent.Writer, component_instance_name=lidar, group_name=groups.lidar_component_groups[lidar]
-    )
-    count = 0
-    for index in np.argsort(starts):
-        if starts[index] < interval[0] or ends[index] > interval[1]:
-            continue
-        sweep = scene.get_lidar_at_timestamp(int(starts[index]), lidar, criteria="exact")
-        xyz_rig = np.asarray(sweep.xyz, dtype=np.float64)
-        point_ts = np.asarray(sweep.timestamps, dtype=np.int64)
-        intensity = np.asarray(sweep.intensity, dtype=np.float32) / 255.0
-        points = (xyz_rig - sensor_to_rig[:3, 3]) @ sensor_to_rig[:3, :3]  # rig -> sensor
-        distance = np.linalg.norm(points, axis=1)
-        keep = ~np.all(np.abs(xyz_rig - ego_box[0]) < ego_box[1], axis=1)
-        keep &= (distance > MIN_LIDAR_RANGE_M) & (distance < config.max_range_m)
-        keep &= (point_ts >= interval[0]) & (point_ts <= interval[1])
-        if keep.sum() < MIN_POINTS_PER_SWEEP:
-            continue
-        order = np.flatnonzero(keep)[np.argsort(point_ts[keep], kind="stable")]
-        points, distance, point_ts, intensity = points[order], distance[order], point_ts[order], intensity[order]
-        direction = (points / distance[:, None]).astype(np.float32)
-        direction /= np.linalg.norm(direction, axis=1, keepdims=True)
-        frame_start = max(min(int(starts[index]), int(point_ts[0])), interval[0])
-        frame_end = min(max(int(ends[index]), int(point_ts[-1])), interval[1])
-        component.store_frame(
-            direction=direction,
-            timestamp_us=point_ts.astype(np.uint64),
-            model_element=None,
-            distance_m=distance.astype(np.float32)[None],
-            intensity=intensity[None],
-            frame_timestamps_us=np.array([frame_start, frame_end], dtype=np.uint64),
-            generic_data={},
-            generic_meta_data={},
+    components = {
+        lidar: writer.register_component_writer(
+            LidarSensorComponent.Writer, component_instance_name=lidar, group_name=groups.lidar_component_groups[lidar]
         )
-        count += 1
-    logger.info(f"lidar {lidar}: {count} sweeps")
+        for lidar in lidars
+    }
+    counts, unreadable = dict.fromkeys(lidars, 0), 0
+    for index in _sweeps_in_window(table, key, interval):
+        start, end = (
+            int(table[f"{key}.timestamp_us"][index].as_py()),
+            int(table[f"{key}.end_timestamp_us"][index].as_py()),
+        )
+        sweep = scene.get_lidar_at_timestamp(start, stem, criteria="exact")
+        if sweep is None:  # a row without point cloud
+            unreadable += 1
+            continue
+        reference_us = _sweep_reference_us(table, key, index, start, end, config)
+        if sweep.timestamps is None and reference_us is None:
+            raise ValueError(f"{key}: a sweep at {start} us has no per-point time stamps; see lidar_compensated_to")
+        for lidar in lidars:
+            if stem != MERGED_LIDAR:
+                part = sweep
+            elif sweep.ids is None and len(sweep.lidar_metadatas) == 1:
+                part = sweep  # a merged table of one sensor
+            else:
+                part = get_individual_lidar(sweep, LidarID.from_arbitrary(lidar))
+            if part is None:
+                raise ValueError(f"{key}: the sweep at {start} us cannot be split into {lidar} (no lidar ids)")
+            rays = sweep_rays(
+                part,
+                reference_us,
+                geometry.imu_to_global,
+                geometry.imu_to_rig,
+                geometry.sensor_to_rig[lidar],
+                geometry.ego_box,
+                interval,
+                config.max_range_m,
+            )
+            if rays is None:
+                continue
+            components[lidar].store_frame(
+                direction=rays.direction,
+                timestamp_us=rays.timestamp_us.astype(np.uint64),
+                model_element=None,
+                distance_m=rays.distance_m[None],
+                intensity=rays.intensity[None],
+                frame_timestamps_us=np.array(rays.frame_us, dtype=np.uint64),
+                generic_data={},
+                generic_meta_data={},
+            )
+            counts[lidar] += 1
+    if unreadable:
+        logger.warning(f"{key}: {unreadable} sweeps in the window have no point cloud and are left out")
+    for lidar, count in counts.items():
+        logger.info(f"lidar {lidar}: {count} sweeps")
 
 
 def _cuboid_observations(
@@ -431,23 +700,40 @@ def _cuboid_observations(
 ) -> List[CuboidTrackObservation]:
     timestamps = get_modality_table(log_dir, "box_detections_se3")["box_detections_se3.timestamp_us"].to_numpy()
     observations = []
-    first_centres: Dict[str, npt.NDArray[np.float64]] = {}
-    parked: Dict[str, bool] = {}  # per two-wheeler
+    unmapped, unreadable = set(), 0
+    nurec_names = set(config.cuboid_class_names.values()) | set(NUREC_DEFAULT_CLASS_NAMES.values())
+    # per two-wheeler: first centre, first and last time stamp, whether it stayed near the first centre
+    two_wheelers: Dict[str, Tuple[npt.NDArray[np.float64], int, int, bool]] = {}
+    limit = config.parked_two_wheeler_m
     for timestamp in timestamps.astype(np.int64):
         if not interval[0] <= timestamp < interval[1]:
             continue
         frame = scene.get_box_detections_se3_at_timestamp(int(timestamp), criteria="exact")
+        if frame is None:
+            unreadable += 1
+            continue
         for detection in frame.box_detections:
             box = np.asarray(detection.bounding_box_se3.array, dtype=np.float64)
             attributes = detection.attributes
             token = str(attributes.track_token)
-            observations.append(
-                cuboid_observation(token, attributes.label.name, box, int(timestamp), global_to_world, config)
-            )
-            limit = config.parked_two_wheeler_m
+            observation = cuboid_observation(token, attributes.label, box, int(timestamp), global_to_world, config)
+            if observation.class_id not in nurec_names:
+                unmapped.add(observation.class_id)
+            observations.append(observation)
             if limit is not None and attributes.label.to_default() == DefaultBoxDetectionLabel.TWO_WHEELER:
-                first = first_centres.setdefault(token, box[:3])
-                parked[token] = parked.get(token, True) and bool(np.linalg.norm(box[:3] - first) <= limit)
-    if any(parked.values()):
-        logger.info(f"cuboids: {sum(parked.values())} parked two-wheelers left out")
-    return [observation for observation in observations if not parked.get(observation.track_id, False)]
+                first, first_us, _, near = two_wheelers.get(token, (box[:3], int(timestamp), int(timestamp), True))
+                near = near and bool(np.linalg.norm(box[:3] - first) <= limit)
+                two_wheelers[token] = (first, first_us, int(timestamp), near)
+    if unreadable:
+        logger.warning(f"cuboids: {unreadable} box frames in the window could not be read and are left out")
+    if unmapped:
+        logger.info(f"cuboids: classes without a NuRec layer (kept, NuRec does not move them): {sorted(unmapped)}")
+    min_span_us = config.parked_two_wheeler_min_s * 1e6
+    parked = {
+        token
+        for token, (_, first_us, last_us, near) in two_wheelers.items()
+        if near and last_us - first_us >= min_span_us
+    }
+    if parked:
+        logger.info(f"cuboids: {len(parked)} parked two-wheelers left out")
+    return [observation for observation in observations if observation.track_id not in parked]

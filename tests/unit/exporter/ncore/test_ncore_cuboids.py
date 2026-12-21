@@ -27,13 +27,14 @@ from py123d.parser.registry import NuScenesBoxDetectionLabel as Label  # noqa: E
 
 from ...api.scene.conftest import make_ego_metadata, make_log_metadata, write_ego_arrow, write_sync_arrow  # noqa: E402
 
-NUM_ROWS, TIMESTEP_US = 3, 100_000
-#: token -> label and the x position in each of the three box frames
+NUM_ROWS, TIMESTEP_US = 3, 1_000_000
+#: token -> label and the x position in each of the three box frames (None: not seen)
 TRACKS = {
     "parked_bicycle": (Label.VEHICLE_BICYCLE, [5.0, 5.0, 5.4]),
     "ridden_bicycle": (Label.VEHICLE_BICYCLE, [5.0, 6.5, 5.0]),  # ends where it started
     "parked_motorcycle": (Label.VEHICLE_MOTORCYCLE, [8.0, 8.0, 8.0]),
     "parked_car": (Label.VEHICLE_CAR, [9.0, 9.0, 9.0]),
+    "briefly_seen_bicycle": (Label.VEHICLE_BICYCLE, [None, None, 3.0]),  # one box: parked or not, nobody knows
 }
 
 
@@ -52,6 +53,7 @@ def _exported_tracks(tmp_path: Path, config: NCoreExportConfig) -> set:
                 BoundingBoxSE3(PoseSE3(x[row], 0.0, 0.0, 1.0, 0.0, 0.0, 0.0), 2.0, 1.0, 1.5),
             )
             for token, (label, x) in TRACKS.items()
+            if x[row] is not None
         ]
         writer.write_modality(BoxDetectionsSE3(boxes, Timestamp.from_us(row * TIMESTEP_US), metadata))
     writer.close()
@@ -60,7 +62,12 @@ def _exported_tracks(tmp_path: Path, config: NCoreExportConfig) -> set:
 
 
 def test_parked_two_wheelers_stay_in_the_background(tmp_path: Path):
-    assert _exported_tracks(tmp_path, NCoreExportConfig()) == {"ridden_bicycle", "parked_car"}
+    assert _exported_tracks(tmp_path, NCoreExportConfig()) == {"ridden_bicycle", "parked_car", "briefly_seen_bicycle"}
+
+
+def test_two_wheelers_seen_for_less_than_the_minimum_time_are_kept(tmp_path: Path):
+    config = NCoreExportConfig(parked_two_wheeler_min_s=2.5)  # the boxes span 2 s
+    assert _exported_tracks(tmp_path, config) == set(TRACKS)
 
 
 def test_parked_two_wheelers_are_exported_on_request(tmp_path: Path):

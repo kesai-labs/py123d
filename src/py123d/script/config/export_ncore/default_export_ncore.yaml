@@ -22,13 +22,15 @@ config:
   _convert_: 'all'
   start_s: 0.0              # start of the window, seconds after the first ego state of the log
   duration_s: null          # length of the window; null: to the end of the log
-  cameras: null             # camera ids ([ftcam_f0, ...]); null: all cameras of the log (F-theta only)
-  lidars: null              # lidar ids ([lidar_top, ...]); null: all lidars of the log
+  cameras: null             # camera ids ([ftcam_f0, ...]); null: all cameras of the log (F-theta only); []: none
+  lidars: null              # lidar ids ([lidar_top, ...]); null: all lidars of the log; []: none
   image_scale: 0.5          # images and intrinsics are scaled by this (0.5: 3840x2160 -> 1920x1080)
   jpeg_quality: 93
   max_range_m: 250.0        # lidar returns beyond this are dropped
   rolling_shutter_us: 0     # readout duration of the cameras in microseconds; 0: global shutter
+  lidar_compensated_to: null  # start or end: the lidar points are motion compensated to that time of the sweep; null: from the sweep's load kwargs, else as measured (needs per-point time stamps)
   sequence_id: null         # null: <dataset>_<log name>_s<start>_d<duration>
   cuboid_instance: autolabel       # cuboids component of the log's boxes (NuRec: dataset.cuboids_component_group)
   cuboid_source_version: py123d
   parked_two_wheeler_m: 1.0        # two-wheelers that never move farther than this are left out; null: keep them
+  parked_two_wheeler_min_s: 1.0    # ... if their boxes span at least this many seconds; one seen for less is kept
