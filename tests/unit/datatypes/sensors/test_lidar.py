@@ -1,7 +1,14 @@
 import numpy as np
 
 from py123d.datatypes.metadata.base_metadata import BaseMetadata
-from py123d.datatypes.sensors.lidar import LIDAR_FEATURE_DTYPES, Lidar, LidarFeature, LidarID, LidarMetadata
+from py123d.datatypes.sensors.lidar import (
+    LIDAR_FEATURE_DTYPES,
+    Lidar,
+    LidarFeature,
+    LidarID,
+    LidarMetadata,
+    LidarPointsPosedAt,
+)
 from py123d.datatypes.time.timestamp import Timestamp
 from py123d.geometry import PoseSE3
 
@@ -157,6 +164,27 @@ class TestLidarMetadata:
         """LidarMetadata is an instance of BaseMetadata."""
         metadata = LidarMetadata(lidar_name=self.lidar_name, lidar_id=self.lidar_id)
         assert isinstance(metadata, BaseMetadata)
+
+    def test_the_facts_survive_a_round_trip(self):
+        metadata = LidarMetadata(
+            "top",
+            LidarID.LIDAR_TOP,
+            points_posed_at=LidarPointsPosedAt.POINT_TIME,
+            sweep_period_us=111_106,
+            extrinsic_is_known=False,
+        )
+        back = LidarMetadata.from_dict(metadata.to_dict())
+        assert (back.points_posed_at, back.sweep_period_us, back.extrinsic_is_known) == (
+            LidarPointsPosedAt.POINT_TIME,
+            111_106,
+            False,
+        )
+
+    def test_metadata_without_the_facts_is_written_as_before(self):
+        metadata = LidarMetadata("top", LidarID.LIDAR_TOP)
+        assert set(metadata.to_dict()) == {"lidar_name", "lidar_id", "lidar_to_imu_se3", "segmentation_label_class"}
+        back = LidarMetadata.from_dict(metadata.to_dict())
+        assert (back.points_posed_at, back.sweep_period_us, back.extrinsic_is_known) == (None, None, True)
 
 
 class TestLidar:

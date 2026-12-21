@@ -330,8 +330,8 @@ class TestSweepsOffTheSyncTable:
     def test_nuscenes(self, tmp_path: Path, stated):
         """Sweeps at 20 Hz with their points in the pose at their end, stored with a start 50 ms before it, and a sync
         row per 2 Hz keyframe that takes the last sweep that starts by then. The sweep after the second keyframe ends
-        49.9 ms later and so starts 0.1 ms before it: where the log does not state that the points are in the pose at the
-        end, the sync row holds that sweep, not the keyframe's own."""
+        49.9 ms later and so starts 0.1 ms before it: where the log does not state that the points are in the pose at
+        the end, the sync row holds that sweep, not the keyframe's own."""
         ends_us = [100_000 + 50_000 * i for i in range(11)] + [649_900, 700_000]
         log_dir = _write_async_log(
             tmp_path,
@@ -687,18 +687,3 @@ class TestBoxDetectionSweeps:
         metadata = _merged(points_posed_at=SYNC_EGO_STATE)
         log_dir = _write_log(tmp_path, "nuplan", metadata, _compensated_sweeps())
         np.testing.assert_array_equal(box_detection_sweeps(log_dir), [0, 1, 2, 3])
-
-
-class TestLidarMetadataFacts:
-    def test_the_facts_survive_a_round_trip(self):
-        metadata = LidarMetadata(
-            "top", LidarID.LIDAR_TOP, points_posed_at=POINT_TIME, sweep_period_us=111_106, extrinsic_is_known=False
-        )
-        back = LidarMetadata.from_dict(metadata.to_dict())
-        assert (back.points_posed_at, back.sweep_period_us, back.extrinsic_is_known) == (POINT_TIME, 111_106, False)
-
-    def test_metadata_without_the_facts_is_written_as_before(self):
-        metadata = LidarMetadata("top", LidarID.LIDAR_TOP)
-        assert set(metadata.to_dict()) == {"lidar_name", "lidar_id", "lidar_to_imu_se3", "segmentation_label_class"}
-        back = LidarMetadata.from_dict(metadata.to_dict())
-        assert (back.points_posed_at, back.sweep_period_us, back.extrinsic_is_known) == (None, None, True)
