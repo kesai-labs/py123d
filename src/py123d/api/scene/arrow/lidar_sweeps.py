@@ -118,6 +118,11 @@ def read_lidar_sweep(
     the middle of the sweep, and stay distorted by the ego motion during the sweep: by nothing straight ahead and by up
     to 50 ms of it behind the vehicle (about 0.5 m at 10 m/s).
 
+    Where the points are stored in the pose of the ego state on the sweep's sync row (PandaSet, WOD, KITTI-360, ZOD),
+    only sweeps that share a sync row with an ego state can be read. In logs converted with the default settings every
+    sweep does; a log converted asynchronously with a thinned sync table (``target_iteration_stride`` or
+    ``target_iteration_duration_s``) holds only every n-th sweep there.
+
     :param log_dir: The log directory.
     :param index: The row of the sweep in the LiDAR's table.
     :param lidar_id: The LiDAR table (default: the merged one).
@@ -126,8 +131,9 @@ def read_lidar_sweep(
     :param ego_box: ``[2, 3]`` low and high corner of a box in the IMU frame (see :func:`ego_box`); the points stored
         inside it are dropped.
     :raises ValueError: If the log does not say how the sweep is stored and its dataset is not known, if the sweep
-        holds points of a LiDAR its metadata lacks, if points stored at their own time have no time or only a single
-        pose to compensate them with, or if a pose is needed far outside the pose track.
+        holds points of a LiDAR its metadata lacks, if points stored in the pose of the sweep's sync row's ego state
+        have no such row, if points stored at their own time have no time or only a single pose to compensate them
+        with, or if a pose is needed far outside the pose track.
     """
     log_dir = Path(log_dir)
     scene = ArrowSceneAPI(log_dir)
@@ -337,7 +343,13 @@ def _sync_ego_state(log_dir: Path, lidar_key: str, index: int) -> Tuple[npt.NDAr
     lidar_rows, ego_rows = _sync_pairs(log_dir, lidar_key, ego_key)
     found = np.flatnonzero(lidar_rows == index)
     if len(found) == 0:
-        raise ValueError(f"{log_dir}: the sweep in row {index} of {lidar_key} has no ego state on its sync row")
+        # No ego state nearby in its place: the one nearest the sweep's middle is its sync row's in converted logs of
+        # WOD, KITTI-360 and ZOD, but on PandaSet not for 32 of 8,240 sweeps (103 logs, 21 Dec 2026).
+        raise ValueError(
+            f"{log_dir}: the sweep in row {index} of {lidar_key} shares no sync row with an ego state, whose pose its "
+            f"points are stored in (SYNC_EGO_STATE). A log converted asynchronously with a thinned sync table "
+            f"(target_iteration_stride or target_iteration_duration_s) holds only every n-th sweep there."
+        )
     row = int(ego_rows[found[0]])
     times_us, poses = _log_imu_se3(log_dir)
     return times_us[row : row + 1], poses[row : row + 1]

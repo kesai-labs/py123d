@@ -385,6 +385,26 @@ class TestSweepsOffTheSyncTable:
             np.testing.assert_allclose(_in_world(read_lidar_sweep(log_dir, index)), WORLD_POINTS, atol=1e-4)
         np.testing.assert_array_equal(box_detection_sweeps(log_dir), np.arange(6))
 
+    def test_a_sweep_stored_in_its_sync_rows_ego_pose_needs_a_sync_row(self, tmp_path: Path):
+        """Sweeps with their points in the pose of the ego state on their sync row (as WOD's), every second one in the
+        sync table: those are read, the others refused with the reason."""
+        starts_us = [100_000 * i for i in range(6)]
+        poses_us = [start + POSE_INTO_SWEEP_US for start in starts_us]
+        log_dir = _write_async_log(
+            tmp_path,
+            "wod-perception",
+            _merged(points_posed_at=SYNC_EGO_STATE),
+            [(start, start + SWEEP_US) for start in starts_us],
+            pose_times_us=poses_us,
+            box_times_us=poses_us,
+            sync_config=SyncConfig(reference_column="lidar.lidar_merged.timestamp_us", target_iteration_stride=2),
+        )
+        for index in range(0, len(starts_us), 2):
+            np.testing.assert_allclose(_in_world(read_lidar_sweep(log_dir, index)), WORLD_POINTS, atol=1e-4)
+        for index in range(1, len(starts_us), 2):
+            with pytest.raises(ValueError, match="shares no sync row with an ego state.*target_iteration_stride"):
+                read_lidar_sweep(log_dir, index)
+
     def test_boxes_whose_sweep_is_missing(self, tmp_path: Path):
         """The sweep at the second box row's time is not in the log: the row gets none, not the sweep before."""
         ends_us = [100_000, 150_000, 250_000]

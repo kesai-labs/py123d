@@ -308,6 +308,12 @@ again: the reader then goes by the name of the dataset.
 
 For the other datasets the moment is not stated yet. ``read_lidar_sweep`` raises an error for them rather than guess.
 
+Where the points are in the pose of the ego state on the sweep's sync row (``SYNC_EGO_STATE``), ``read_lidar_sweep``
+reads only sweeps that share a sync row with an ego state, and raises an error for the others. In logs converted with
+the default settings every sweep does; a log converted with ``async_conversion=true`` and a thinned sync table
+(``target_iteration_stride`` or ``target_iteration_duration_s`` in its ``SyncConfig``) holds only every n-th sweep
+there.
+
 .. _nuplan-sweep-times:
 
 nuPlan Sweep Times
