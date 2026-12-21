@@ -59,9 +59,12 @@ What is written
        already is one of those layer names is kept (PAI's ``heavy_truck``); any other label gets the layer name of
        its default class (vehicle -> ``automobile``, train -> ``train_or_tram_car``, two-wheeler -> ``bicycle``,
        person -> ``pedestrian``), so the labels of nuScenes, nuPlan, WOD, AV2, ZOD and PAI reach NuRec's layers; the
-       rest keep their lower-case name. Two-wheelers whose boxes span at least ``parked_two_wheeler_min_s`` and that
-       never move more than ``parked_two_wheeler_m`` in the window are left out, as NuRec treats every two-wheeler as
-       moving; one seen for less is exported.
+       rest keep their lower-case name. A label that is mapped to itself keeps its name, which matches no layer, so
+       NuRec does not move it: a label for parked two-wheelers needs such an entry
+       (``+config.cuboid_class_names.parked_two_wheeler=parked_two_wheeler``), or it is exported as ``bicycle``.
+       Two-wheelers whose boxes span at least ``parked_two_wheeler_min_s`` and that never move more than
+       ``parked_two_wheeler_m`` in the window are left out, as NuRec treats every two-wheeler as moving; one seen for
+       less is exported.
 
 Label logs
 ----------

@@ -32,5 +32,22 @@ config:
   sequence_id: null         # null: <dataset>_<log name>_s<start>_d<duration>
   cuboid_instance: autolabel       # cuboids component of the log's boxes (NuRec: dataset.cuboids_component_group)
   cuboid_source_version: py123d
+  # box label name (lower case) -> NuRec class name; add one with +config.cuboid_class_names.<label>=<class>. A label
+  # mapped to itself keeps its name (NuRec does not move it); a label not in here gets the NuRec name of its default
+  # class (a two-wheeler: bicycle)
+  cuboid_class_names:
+    car: automobile
+    van: automobile
+    truck: heavy_truck
+    bus: bus
+    trailer: trailer
+    construction_vehicle: "Other Vehicle - Construction Vehicle"
+    emergency_vehicle: "Emergency Vehicle"
+    train: train_or_tram_car
+    motorcycle: motorcycle
+    bicycle: bicycle
+    scooter: "Personal mobility device"
+    pedestrian: pedestrian
+    traffic_officer: pedestrian
   parked_two_wheeler_m: 1.0        # two-wheelers that never move farther than this are left out; null: keep them
   parked_two_wheeler_min_s: 1.0    # ... if their boxes span at least this many seconds; one seen for less is kept

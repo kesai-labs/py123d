@@ -8,6 +8,8 @@ import pytest
 
 pytest.importorskip("ncore", reason="the NCore exporter needs the 'ncore' extra")
 
+import hydra  # noqa: E402
+from hydra import compose, initialize_config_module  # noqa: E402
 from omegaconf import OmegaConf  # noqa: E402
 
 import py123d.script  # noqa: E402
@@ -20,7 +22,11 @@ from py123d.datatypes.detections.box_detections import (  # noqa: E402
     BoxDetectionsSE3,
 )
 from py123d.datatypes.detections.box_detections_metadata import BoxDetectionsSE3Metadata  # noqa: E402
-from py123d.exporter.ncore.ncore_exporter import NCoreExportConfig, _cuboid_observations  # noqa: E402
+from py123d.exporter.ncore.ncore_exporter import (  # noqa: E402
+    NUREC_CLASS_NAMES,
+    NCoreExportConfig,
+    _cuboid_observations,
+)
 from py123d.geometry.bounding_box import BoundingBoxSE3  # noqa: E402
 from py123d.geometry.pose import PoseSE3  # noqa: E402
 from py123d.parser.registry import NuScenesBoxDetectionLabel as Label  # noqa: E402
@@ -82,5 +88,12 @@ def test_every_option_is_in_the_command_s_config():
     config = OmegaConf.load(
         Path(py123d.script.__file__).parent / "config/export_ncore/default_export_ncore.yaml"
     ).config
-    options = {field.name for field in fields(NCoreExportConfig)} - {"cuboid_class_names"}  # a dict of its own
-    assert {key for key in config if not key.startswith("_")} == options
+    assert {key for key in config if not key.startswith("_")} == {field.name for field in fields(NCoreExportConfig)}
+    assert OmegaConf.to_container(config.cuboid_class_names) == NUREC_CLASS_NAMES
+
+
+def test_a_class_name_added_on_the_command_line_keeps_the_others():
+    overrides = ["log_dir=log", "output_dir=out", "+config.cuboid_class_names.parked_two_wheeler=parked_two_wheeler"]
+    with initialize_config_module(config_module="py123d.script.config.export_ncore", version_base=None):
+        config = hydra.utils.instantiate(compose(config_name="default_export_ncore", overrides=overrides).config)
+    assert config.cuboid_class_names == {**NUREC_CLASS_NAMES, "parked_two_wheeler": "parked_two_wheeler"}

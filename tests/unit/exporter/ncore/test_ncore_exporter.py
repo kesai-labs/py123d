@@ -132,6 +132,13 @@ def test_the_labels_of_every_dataset_get_a_nurec_class(label, class_name):
     assert nurec_class_name(label, NUREC_CLASS_NAMES) == class_name
 
 
+def test_a_two_wheeler_label_mapped_to_itself_keeps_its_name():
+    """A label for parked two-wheelers is mapped to itself, so that NuRec does not move its boxes as a bicycle."""
+    label = WODPerceptionBoxDetectionLabel.TYPE_CYCLIST
+    assert nurec_class_name(label, NUREC_CLASS_NAMES) == "bicycle"
+    assert nurec_class_name(label, {**NUREC_CLASS_NAMES, "type_cyclist": "type_cyclist"}) == "type_cyclist"
+
+
 def test_the_rig_is_the_rear_axle_on_the_ground():
     rear_axle_to_imu = _pose(0.0, 0.0, 0.0, [-1.3, 0.0, -0.2])  # the IMU 1.3 m ahead of the axle, 0.2 m above it
     center_to_imu = _pose(0.0, 0.0, 0.0, [0.1, 0.0, 0.35])  # the box centre 0.55 m above the axle

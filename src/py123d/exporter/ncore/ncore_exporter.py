@@ -142,6 +142,9 @@ class NCoreExportConfig:
 
     cuboid_source_version: str = "py123d"
     cuboid_class_names: Dict[str, str] = field(default_factory=lambda: dict(NUREC_CLASS_NAMES))
+    """Box label names (lower case) -> NuRec class names. A label mapped to itself keeps its name, which NuRec does not
+    move (a label for parked two-wheelers); a label not in here gets the NuRec name of its default class. The
+    command's config lists this map, so ``+config.cuboid_class_names.<label>=<class>`` adds one entry to it."""
 
     parked_two_wheeler_m: Optional[float] = 1.0
     """Two-wheelers that stay within this distance (in metres) of their first box in the window are parked and left
