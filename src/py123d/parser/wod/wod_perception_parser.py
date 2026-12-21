@@ -28,7 +28,7 @@ from py123d.datatypes import (
     Timestamp,
 )
 from py123d.datatypes.detections.box_detections_metadata import BoxDetectionsSE3Metadata
-from py123d.datatypes.sensors.lidar import LidarMergedMetadata
+from py123d.datatypes.sensors.lidar import LidarMergedMetadata, LidarModel, LidarScanPattern
 from py123d.datatypes.vehicle_state.ego_state_metadata import EgoStateSE3Metadata
 from py123d.geometry import (
     BoundingBoxSE3,
@@ -62,6 +62,7 @@ from py123d.parser.wod.utils.wod_constants import (
     WOD_PERCEPTION_AVAILABLE_SPLITS,
     WOD_PERCEPTION_CAMERA_IDS,
     WOD_PERCEPTION_LIDAR_IDS,
+    WOD_PERCEPTION_RANGE_IMAGE_ROWS,
     WOD_PERCEPTION_SPLIT_TO_GCS_FOLDER,
 )
 from py123d.parser.wod.wod_download import WODPerceptionDownloader
@@ -399,9 +400,45 @@ def _get_wod_perception_lidar_merged_metadata(
             lidar_id=lidar_type,
             lidar_to_imu_se3=extrinsic,
             segmentation_label_class=segmentation_label_class,
+            lidar_model=_get_wod_perception_lidar_model(laser_calibration),
         )
 
     return LidarMergedMetadata(laser_metadatas)
+
+
+def _get_wod_perception_lidar_model(
+    laser_calibration: dataset_pb2.LaserCalibration,
+) -> LidarModel:
+    """The :class:`LidarModel` of a Waymo lidar, with the elevation of every row of its range image.
+
+    The Waymo paper (Sun et al., CVPR 2020) describes one mid-range lidar (TOP) and four short-range lidars, all
+    spinning; their models are not published. A laser is a row of the range image (64 for TOP, 200 for the others),
+    which the loader keeps as :attr:`~py123d.datatypes.LidarFeature.CHANNEL`. The calibration of the segment gives the
+    inclination of every beam of TOP, and only the smallest and largest inclination of the others, between which the
+    devkit spreads the rows evenly (``range_image_utils.compute_inclination``). Row 0 is the highest beam, as in the
+    devkit's ``convert_range_image_to_cartesian``.
+    """
+    if len(laser_calibration.beam_inclinations) > 0:
+        inclinations = np.asarray(laser_calibration.beam_inclinations, dtype=np.float64)
+    else:
+        num_rows = WOD_PERCEPTION_RANGE_IMAGE_ROWS.get(laser_calibration.name)
+        if num_rows is None:
+            return LidarModel(_wod_lidar_model_name(laser_calibration.name), LidarScanPattern.SPINNING)
+        # As range_image_utils.compute_inclination: the centre of every row between the smallest and largest beam.
+        ratios = (np.arange(num_rows, dtype=np.float64) + 0.5) / num_rows
+        low, high = laser_calibration.beam_inclination_min, laser_calibration.beam_inclination_max
+        inclinations = ratios * (high - low) + low
+    return LidarModel(
+        _wod_lidar_model_name(laser_calibration.name),
+        LidarScanPattern.SPINNING,
+        laser_elevations=inclinations[::-1],
+    )
+
+
+def _wod_lidar_model_name(laser_name: int) -> str:
+    if WOD_PERCEPTION_LIDAR_IDS.get(laser_name) == LidarID.LIDAR_TOP:
+        return "Waymo mid-range lidar (model not published)"
+    return "Waymo short-range lidar (model not published)"
 
 
 # ------------------------------------------------------------------------------------------------------------------

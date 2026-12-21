@@ -1,12 +1,22 @@
 from typing import Dict, Final, List, Set
 
+import numpy as np
+
 from py123d.datatypes.detections.box_detections_metadata import BoxDetectionsSE3Metadata
 from py123d.datatypes.map_objects.map_layer_types import LaneType
+from py123d.datatypes.sensors.lidar import LidarModel, LidarScanPattern
 from py123d.datatypes.sensors.pinhole_camera import CameraID
 from py123d.datatypes.sensors.radar import RadarID
 from py123d.datatypes.vehicle_state.ego_state_metadata import EgoStateSE3Metadata
 from py123d.geometry import PoseSE3
 from py123d.parser.registry import NuScenesBoxDetectionLabel
+
+# The top lidar of nuScenes. Laser i is the ring index i of the files (LidarFeature.CHANNEL), from the lowest laser up.
+NUSCENES_LIDAR_MODEL: Final[LidarModel] = LidarModel(
+    model_name="Velodyne HDL-32E",
+    scan_pattern=LidarScanPattern.SPINNING,
+    laser_elevations=np.deg2rad(np.linspace(-30.67, 10.67, 32)),
+)
 
 NUSCENES_MAP_LOCATIONS: Set[str] = {
     "boston-seaport",

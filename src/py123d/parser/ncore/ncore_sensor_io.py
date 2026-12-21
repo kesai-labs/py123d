@@ -4,7 +4,9 @@ NCore stores per-clip lidar frames in a ``pai_{clip_id}.ncore4-lidar_top_360fov.
 archive. Each frame is keyed by its end-of-frame timestamp (microseconds) and contains a
 ray bundle (direction + per-ray timestamp) plus per-return data (distance_m, intensity,
 valid mask). We decode one frame (the first return only), mask out invalid rays, convert
-to 3D points in sensor frame, and transform into the ego/rig frame.
+to 3D points in sensor frame, and transform into the ego/rig frame. Where the frame stores the per-ray
+``model_element`` (beam index 0..127 and column index 0..3599, as in PhysicalAI-AV), they are kept as the
+features CHANNEL and COLUMN, which place every point on the beam-column grid of the sensor.
 
 The loader is invoked lazily from :func:`py123d.common.io.lidar.path_lidar_io.load_point_cloud_data_from_path`
 with the end-of-frame timestamp passed through as the ``index`` argument.
@@ -63,7 +65,8 @@ def load_ncore_point_cloud_data_from_path(
     :param end_of_frame_ts_us: End-of-frame timestamp (microseconds). NCore keys frames
         by this timestamp; the NCoreLogParser pulls it from ``frames_timestamps_us[:, 1]``.
     :param lidar_metadatas: Mapping of LidarID → LidarMetadata (carries the sensor-to-rig extrinsic).
-    :return: ``(xyz_ego[N,3] float32, {"intensity": uint8[N], "timestamp_us": int64[N]})``.
+    :return: ``(xyz_ego[N,3] float32, {"intensity": uint8[N], "timestamps": int64[N]})``, and if the frame stores
+        ``model_element`` also ``"channel": uint8[N]`` (the beam) and ``"column": uint16[N]``.
     """
     _, lidar_reader = _open_lidar_reader(str(zarr_itar_path))
 
@@ -87,6 +90,10 @@ def load_ncore_point_cloud_data_from_path(
         dtype=np.float32,
     )  # [N]
     valid_mask = lidar_reader.get_frame_ray_bundle_return_valid_mask(ts)[0]  # [N] bool
+    # Per-ray beam and column index (uint16 [N, 2]), if the frame has them.
+    element = None
+    if lidar_reader.has_frame_ray_bundle_data(ts, "model_element"):
+        element = np.asarray(lidar_reader.get_frame_ray_bundle_data(ts, "model_element")).reshape(-1, 2)
 
     direction = direction[valid_mask]
     distance = distance[valid_mask]
@@ -103,4 +110,9 @@ def load_ncore_point_cloud_data_from_path(
         LidarFeature.INTENSITY.serialize(): np.clip(intensity * 255.0, 0.0, 255.0).astype(np.uint8),
         LidarFeature.TIMESTAMPS.serialize(): per_ray_ts,
     }
+    if element is not None:
+        element = element[valid_mask]
+        assert int(element[:, 0].max(initial=0)) <= np.iinfo(np.uint8).max, "beam index exceeds uint8"
+        features[LidarFeature.CHANNEL.serialize()] = element[:, 0].astype(np.uint8)
+        features[LidarFeature.COLUMN.serialize()] = element[:, 1].astype(np.uint16)
     return xyz_ego, features

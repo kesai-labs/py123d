@@ -1,3 +1,4 @@
+import importlib
 from pathlib import Path
 from typing import Dict, Optional, Tuple
 
@@ -6,13 +7,17 @@ import numpy as np
 from py123d.common.utils.dependencies import check_dependencies
 from py123d.datatypes import CameraID, LidarFeature
 from py123d.parser.wod.utils.wod_constants import WOD_PERCEPTION_CAMERA_IDS, WOD_PERCEPTION_LIDAR_IDS
-from py123d.parser.wod.waymo_open_dataset.utils.frame_utils import parse_range_image_and_camera_projection
 
 check_dependencies(modules=["tensorflow"], optional_name="waymo")
 import tensorflow as tf
 
+# The Waymo protos must be loaded in the order of their dependencies before dataset_pb2 (as the parser does), so that
+# this module can also be imported first, e.g. when a log stored as paths is read in a new process.
+for _proto in ("vector_pb2", "keypoint_pb2", "label_pb2", "map_pb2"):
+    importlib.import_module(f"py123d.parser.wod.waymo_open_dataset.protos.{_proto}")
 from py123d.parser.wod.waymo_open_dataset.protos import dataset_pb2
 from py123d.parser.wod.waymo_open_dataset.utils import frame_utils
+from py123d.parser.wod.waymo_open_dataset.utils.frame_utils import parse_range_image_and_camera_projection
 
 
 def _get_frame_at_iteration(filepath: Path, iteration: int) -> Optional[dataset_pb2.Frame]:
@@ -119,11 +124,42 @@ def load_wod_perception_camera_panoptic_labels(
     return semantic_label, instance_label
 
 
+def _range_image_pixels_of_points(
+    frame: dataset_pb2.Frame,
+    range_images: Dict,
+    ri_index: int = 0,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The lidar, row and column of the range image pixel of every point of
+    :func:`frame_utils.convert_range_image_to_point_cloud`.
+
+    That function iterates the laser calibrations sorted by name and keeps the pixels with ``range > 0`` in row-major
+    order (``tf.where``), which ``np.nonzero`` reproduces.
+
+    :return: ``(lidar_ids, rows, columns)`` as ``(N,)`` uint8 / uint8 / uint16 arrays.
+    """
+    lidar_ids, rows, columns = [], [], []
+    for calibration in sorted(frame.context.laser_calibrations, key=lambda c: c.name):
+        range_image = range_images[calibration.name][ri_index]
+        values = np.asarray(range_image.data, dtype=np.float32).reshape(range_image.shape.dims)
+        row, column = np.nonzero(values[..., 0] > 0)
+        lidar_ids.append(np.full(len(row), int(WOD_PERCEPTION_LIDAR_IDS[calibration.name]), dtype=np.uint8))
+        rows.append(row.astype(np.uint8))
+        columns.append(column.astype(np.uint16))
+    return np.concatenate(lidar_ids), np.concatenate(rows), np.concatenate(columns)
+
+
 def load_wod_perception_point_cloud_data_from_frame(
     frame: dataset_pb2.Frame,
     keep_polar_features: bool = True,
 ) -> Tuple[np.ndarray, Dict[str, np.ndarray]]:
-    """Loads Waymo Open Dataset (WOD) - Perception Lidar point clouds from a Waymo Frame object."""
+    """Loads Waymo Open Dataset (WOD) - Perception Lidar point clouds from a Waymo Frame object.
+
+    The points are those of the first return of every lidar. The points of the top lidar are corrected with the pose
+    of every pixel (``range_image_top_pose``), so they are in the vehicle frame at the time of the frame, as in the
+    Waymo devkit. The short-range lidars have no pixel poses. Every point keeps the row (as
+    :attr:`~py123d.datatypes.LidarFeature.CHANNEL`, row 0 is the highest beam) and the column
+    (:attr:`~py123d.datatypes.LidarFeature.COLUMN`) of its range image pixel.
+    """
 
     (range_images, camera_projections, seg_labels, range_image_top_pose) = parse_range_image_and_camera_projection(
         frame
@@ -142,21 +178,20 @@ def load_wod_perception_point_cloud_data_from_frame(
     # Concat all lidar points.
     all_lidar_data = np.concatenate(points, axis=0)
 
-    # Load features and point cloud
-    lidar_ids = np.zeros(all_lidar_data.shape[0], dtype=np.uint8)
-    start_idx = 0
-    for lidar_idx, frame_lidar in enumerate(frame.lasers):
-        lidar_id = WOD_PERCEPTION_LIDAR_IDS[frame_lidar.name]
-        num_points = points[lidar_idx].shape[0]
-        lidar_ids[start_idx : start_idx + num_points] = int(lidar_id)  # type: ignore
-        start_idx += num_points
+    # The points of every lidar are the pixels of its first-return range image with a range > 0, in row-major order,
+    # for the lidars sorted by name (see ``convert_range_image_to_point_cloud``). Keep the lidar, the row (the laser,
+    # row 0 is the highest beam) and the column of every point.
+    lidar_ids, rows, columns = _range_image_pixels_of_points(frame, range_images)
+    assert len(lidar_ids) == all_lidar_data.shape[0], "Range image pixels are misaligned with the point cloud."
 
     # Load point cloud and other features based on whether to keep polar features or not.
     if keep_polar_features:
         point_cloud_3d = all_lidar_data[:, 3:6]  # Extract XYZ from the concatenated Lidar data.
         point_cloud_features = {
             LidarFeature.RANGE.serialize(): all_lidar_data[:, 0].astype(np.float32),
-            LidarFeature.INTENSITY.serialize(): (all_lidar_data[:, 1] * 255).astype(np.uint8),
+            # Waymo's intensity is mostly in [0, 1], but 0.2 to 1.2% of the points are above 1 (up to about 3.7e4,
+            # retroreflectors). They are clipped to 255, as a plain cast to uint8 would wrap them around.
+            LidarFeature.INTENSITY.serialize(): np.clip(all_lidar_data[:, 1] * 255, 0, 255).astype(np.uint8),
             LidarFeature.ELONGATION.serialize(): all_lidar_data[:, 2].astype(np.float32),
             LidarFeature.IDS.serialize(): lidar_ids,
         }
@@ -165,6 +200,8 @@ def load_wod_perception_point_cloud_data_from_frame(
         point_cloud_features = {
             LidarFeature.IDS.serialize(): lidar_ids,
         }
+    point_cloud_features[LidarFeature.CHANNEL.serialize()] = rows
+    point_cloud_features[LidarFeature.COLUMN.serialize()] = columns
 
     # Per-point 3D semantic segmentation, only on frames Waymo annotated (sparse). The TOP-only seg
     # labels are placed at their points; all other points keep the sentinel class 0 (TYPE_UNDEFINED).

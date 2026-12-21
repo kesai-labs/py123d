@@ -82,6 +82,8 @@ Available Modalities
 
       - :class:`~py123d.datatypes.LidarID.LIDAR_TOP` (top 360 fov)
 
+      The lidar model holds the elevation of every one of the 128 rows from ``calibration/lidar_intrinsics.offline`` (the folder name of the release; a folder ``lidar_intrinsics`` is read too).
+
 
 .. dropdown:: Dataset Specific
 

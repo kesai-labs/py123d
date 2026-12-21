@@ -66,6 +66,10 @@ WOD_PERCEPTION_LIDAR_IDS: Dict[int, LidarID] = {
     5: LidarID.LIDAR_BACK,  # REAR
 }
 
+# The number of rows (lasers) of the range image of every lidar (Waymo Open Dataset v1: 64 x 2650 for TOP, 200 x 600
+# for the short-range lidars).
+WOD_PERCEPTION_RANGE_IMAGE_ROWS: Dict[int, int] = {1: 64, 2: 200, 3: 200, 4: 200, 5: 200}
+
 
 # Motion:
 # ----------------------------------------------------------------------------------------------------------------------

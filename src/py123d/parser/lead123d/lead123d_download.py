@@ -119,6 +119,7 @@ class Lead123dDownloader(BaseDownloader):
         include_maps: bool = True,
         max_workers: int = 8,
         dry_run: bool = False,
+        fix_lidar_metadata: bool = True,
     ) -> None:
         """Initialize the lead123d downloader.
 
@@ -142,6 +143,9 @@ class Lead123dDownloader(BaseDownloader):
             Useful to set to ``False`` for log-only re-runs once maps are cached.
         :param max_workers: Parallel HF download workers.
         :param dry_run: If ``True``, :meth:`download` logs the plan without fetching.
+        :param fix_lidar_metadata: Whether to correct the lidar metadata of the downloaded logs (the pose of the
+            lidar, its name and sensor model; see :mod:`py123d.parser.lead123d.lead123d_fixes`). The rows stay as
+            they are.
         """
         if log_names and num_logs is not None:
             raise ValueError("log_names and num_logs are mutually exclusive.")
@@ -155,6 +159,7 @@ class Lead123dDownloader(BaseDownloader):
         self.hf_token: Optional[str] = resolve_hf_token(hf_token)
         self.include_maps: bool = include_maps
         self.max_workers: int = max_workers
+        self.fix_lidar_metadata: bool = fix_lidar_metadata
 
         self._explicit_log_names: Optional[List[str]] = list(log_names) if log_names else None
         self._num_logs: Optional[int] = num_logs
@@ -231,13 +236,31 @@ class Lead123dDownloader(BaseDownloader):
 
         _, snapshot_download = _require_hf_hub()
         self.output_dir.mkdir(parents=True, exist_ok=True)
+        ignore_patterns = None
+        if self.fix_lidar_metadata:
+            from py123d.parser.lead123d.lead123d_fixes import LEAD123D_LIDAR_FILE
+
+            # The fix below rewrites the lidar files, so the hub would see the ones already here as outdated and
+            # download them again. Leave them out.
+            logs_dir = self.output_dir / LEAD123D_LOGS_PREFIX
+            ignore_patterns = [
+                path.relative_to(self.output_dir).as_posix() for path in logs_dir.glob(f"*/*/{LEAD123D_LIDAR_FILE}")
+            ] or None
         snapshot_download(
             repo_id=LEAD123D_REPO_ID,
             repo_type=LEAD123D_REPO_TYPE,
             revision=self.revision,
             local_dir=str(self.output_dir),
             allow_patterns=allow_patterns,
+            ignore_patterns=ignore_patterns,
             token=self.hf_token,
             max_workers=self.max_workers,
         )
+        if self.fix_lidar_metadata:
+            from py123d.parser.lead123d.lead123d_fixes import fix_lidar_metadata_of_logs
+
+            for split in DEFAULT_LOG_SPLITS:
+                split_dir = self.output_dir / LEAD123D_LOGS_PREFIX / split
+                if split_dir.is_dir():
+                    fix_lidar_metadata_of_logs(split_dir)
         logger.info("lead123d download complete: %s", self.output_dir)

@@ -42,6 +42,8 @@ from py123d.datatypes.sensors.lidar import (
     LidarID,
     LidarMergedMetadata,
     LidarMetadata,
+    LidarModel,
+    LidarScanPattern,
 )
 from py123d.datatypes.sensors.barometer import (
     Barometer,
@@ -131,6 +133,8 @@ __all__ = [
     "LidarID",
     "LidarMergedMetadata",
     "LidarMetadata",
+    "LidarModel",
+    "LidarScanPattern",
     # Barometer
     "Barometer",
     "BarometerMetadata",

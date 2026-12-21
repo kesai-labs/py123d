@@ -1,0 +1,16 @@
+# @package _global_
+# The kedec codecs (docs/notes/kedec.rst) with Spindle for the spinning lidars (docs/notes/spindle.rst): cameras as
+# AV1 video, every lidar whose lidar model says SPINNING with Spindle (2 cm), every other lidar with whichever of kedec
+# and Spindle gives the smaller blob of a sweep, the radars with kedec (2 cm, 0.008 degrees, Zstandard 19). Needs the extra "spindle" (pip install "py123d[spindle]").
+# Usage: py123d-conversion dataset=<name> codec=spindle
+
+defaults:
+  - kedec
+  - _self_
+
+dataset:
+  log_writer_config:
+    lidar_codec_spinning: "spindle"
+    lidar_codec_nonspinning: "smallest"  # per sweep the smaller blob of kedec and Spindle (its grid)
+    lidar_codec_config:
+      spindle_bound_m: 0.02

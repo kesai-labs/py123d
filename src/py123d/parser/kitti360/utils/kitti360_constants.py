@@ -2,6 +2,7 @@ from typing import Dict, Final, List, Set
 
 from py123d.datatypes import CameraID
 from py123d.datatypes.detections.box_detections_metadata import BoxDetectionsSE3Metadata
+from py123d.datatypes.sensors.lidar import LidarModel, LidarScanPattern
 from py123d.datatypes.vehicle_state.ego_state_metadata import EgoStateSE3Metadata
 from py123d.geometry.pose import PoseSE3
 from py123d.parser.registry import KITTI360BoxDetectionLabel
@@ -11,6 +12,10 @@ KITTI360_SPLITS: Set[str] = {"kitti360_train", "kitti360_val", "kitti360_test"}
 KITTI360_DT: Final[float] = 0.1
 KITTI360_LIDAR_NAME: Final[str] = "velodyne_points"
 KITTI360_LIDAR_SWEEP_DURATION_US: Final[int] = 100_000  # 1/10s = 100ms, one full Velodyne HDL-64E rotation
+
+# The roof lidar (KITTI-360 paper, Sec. 3): a spinning Velodyne HDL-64E. The files hold x, y, z and the reflectance
+# only, so there is no laser index, and no file gives the laser elevations.
+KITTI360_LIDAR_MODEL: Final[LidarModel] = LidarModel("Velodyne HDL-64E", LidarScanPattern.SPINNING, num_lasers=64)
 
 KITTI360_PINHOLE_CAMERA_IDS: Dict[CameraID, str] = {
     CameraID.PCAM_STEREO_L: "image_00",

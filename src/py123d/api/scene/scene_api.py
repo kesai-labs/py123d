@@ -864,6 +864,7 @@ class SceneAPI(abc.ABC):
             modality_type=ModalityType.LIDAR,
             modality_id=_modality_id,
             criteria=criteria,
+            lidar_id=lidar_id,
         )
         return checked_optional_cast(lidar, Lidar)
 

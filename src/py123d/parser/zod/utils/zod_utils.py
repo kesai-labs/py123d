@@ -27,6 +27,7 @@ from py123d.parser.zod.utils.zod_constants import (
     ZOD_BOX_DETECTION_LABELS,
     ZOD_CAMERA_ID,
     ZOD_LIDAR_DIODE_RANGES,
+    ZOD_LIDAR_MODELS,
     ZOD_MAX_BOX_RANGE_M,
     ZOD_MAX_POSE_EXTRAPOLATION_US,
     ZOD_RADAR_ID,
@@ -64,7 +65,12 @@ def zod_lidar_merged_metadata(lidar_to_ego: npt.NDArray[np.float64]) -> LidarMer
     lidar_to_imu_se3 = PoseSE3.from_transformation_matrix(lidar_to_ego)
     return LidarMergedMetadata(
         {
-            lidar_id: LidarMetadata(lidar_name=lidar_name, lidar_id=lidar_id, lidar_to_imu_se3=lidar_to_imu_se3)
+            lidar_id: LidarMetadata(
+                lidar_name=lidar_name,
+                lidar_id=lidar_id,
+                lidar_to_imu_se3=lidar_to_imu_se3,
+                lidar_model=ZOD_LIDAR_MODELS[lidar_id],
+            )
             for lidar_id, lidar_name, _, _ in ZOD_LIDAR_DIODE_RANGES
         }
     )

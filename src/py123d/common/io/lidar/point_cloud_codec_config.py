@@ -8,7 +8,7 @@ KEDEC_INT_CHOICES = ("estimate", "exact", "raw", "diff")
 
 @dataclass(frozen=True)
 class PointCloudCodecConfig:
-    """Encoder settings for the LAZ, Draco and kedec point-cloud codecs, shared by the Lidar and Radar writers.
+    """Encoder settings for the LAZ, Draco, kedec and Spindle point-cloud codecs, shared by the Lidar and Radar writers.
 
     These settle how the point cloud is quantized inside its binary blob. They are unrelated to the
     ``ipc_compression`` of the enclosing Arrow file, which compresses the record batches that carry
@@ -59,6 +59,14 @@ class PointCloudCodecConfig:
     # Choice between raw values and differences per integer channel ("estimate" decides at Zstandard level 1).
     kedec_int_choice: str = "estimate"
 
+    # --- Spindle (lidar only, extra "spindle"; see py123d.common.io.lidar.spindle_lidar_io) ---
+    # Largest position error of every point, in meters. The intensity keeps a rank correlation of at least 0.98 per
+    # sweep, not its values.
+    spindle_bound_m: float = 0.02
+    # The dataset whose shipped Spindle configurations are used (by lidar). Empty: the dataset of the log, which the
+    # lidar writer fills in. A lidar without a shipped configuration gets one fitted on its first sweep.
+    spindle_dataset: str = ""
+
     def __post_init__(self) -> None:
         assert self.laz_point_format in {0, 1, 2, 3, 6, 7, 8}, (
             f"Unsupported LAS point format, got {self.laz_point_format}."
@@ -83,3 +91,4 @@ class PointCloudCodecConfig:
         assert 1 <= self.kedec_zstd_level <= 22, (
             f"kedec Zstandard level must be in [1, 22], got {self.kedec_zstd_level}."
         )
+        assert self.spindle_bound_m > 0.0, f"spindle_bound_m must be positive, got {self.spindle_bound_m}."

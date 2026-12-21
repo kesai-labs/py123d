@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from functools import lru_cache
 from pathlib import Path
 from typing import Dict, Iterator, List, Optional, Tuple, Union
@@ -44,6 +45,7 @@ from py123d.parser.physical_ai_av.utils.physical_ai_av_constants import (
     PHYSICAL_AI_AV_CAMERA_ID_MAPPING,
     PHYSICAL_AI_AV_RADAR_ID_MAPPING,
     PHYSICAL_AI_AV_SPLITS,
+    hyperion_lidar_model,
     resolve_physical_ai_av_label,
 )
 from py123d.parser.physical_ai_av.utils.physical_ai_av_helper import (
@@ -605,9 +607,35 @@ def _get_lidar_metadata(data_root: Path, clip_id: str, chunk: int) -> LidarMerge
             lidar_name="lidar_top_360fov",
             lidar_id=LidarID.LIDAR_TOP,
             lidar_to_imu_se3=lidar_to_imu,
+            lidar_model=hyperion_lidar_model(_load_lidar_row_elevations(data_root, clip_id, chunk)),
         ),
     }
     return LidarMergedMetadata(metadata_dict)
+
+
+def _load_lidar_row_elevations(data_root: Path, clip_id: str, chunk: int) -> Optional[List[float]]:
+    """Returns the row elevations (radians) of the roof lidar of a clip from ``calibration/lidar_intrinsics.offline``.
+
+    The release ships the lidar intrinsics as ``lidar_intrinsics.offline`` (some layouts also without the suffix). Every
+    row holds a ``row-offset-spinning`` model as JSON, with ``row_elevations_rad`` for the 128 rows.
+
+    :return: The row elevations, or ``None`` if the clip has no lidar intrinsics.
+    """
+    chunk_str = f"{chunk:04d}"
+    for folder in ("lidar_intrinsics", "lidar_intrinsics.offline"):
+        path = data_root / "calibration" / folder / f"{folder}.chunk_{chunk_str}.parquet"
+        if not path.is_file():
+            continue
+        intrinsics_df = pd.read_parquet(path)
+        try:
+            row = intrinsics_df.loc[(clip_id, "lidar_top_360fov")]
+        except KeyError:
+            continue
+        parameters = json.loads(row["model_parameters"])
+        elevations = parameters.get("row_elevations_rad")
+        if elevations:
+            return [float(value) for value in elevations]
+    return None
 
 
 def _get_radar_metadata_and_paths(

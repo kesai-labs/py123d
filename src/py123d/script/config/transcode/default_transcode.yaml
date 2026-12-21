@@ -38,6 +38,9 @@ log_writer_config:
     nvenc_cq: 38
   lidar_store_option: "binary"
   lidar_codec: "kedec"
+  lidar_codec_spinning: null  # e.g. "spindle": the codec of lidars whose lidar model says SPINNING (docs/notes/spindle.rst)
+  lidar_codec_nonspinning: null  # the other lidars: a codec, or "smallest" (of lidar_codec and lidar_codec_spinning)
+  lidar_codecs: {}  # codec by lidar, e.g. {LIDAR_TOP: spindle}; comes first (logs without lidar models)
   lidar_codec_config:
     kedec_mode: "auto"
     kedec_range_step_m: 0.02

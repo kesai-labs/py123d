@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Dict, Final, Tuple
+from typing import Dict, Final, FrozenSet, Tuple
 
 from py123d.datatypes.sensors.base_camera import CameraID
-from py123d.datatypes.sensors.lidar import LidarID
+from py123d.datatypes.sensors.lidar import LidarID, LidarModel, LidarScanPattern
 from py123d.datatypes.sensors.radar import RadarID
 from py123d.datatypes.vehicle_state.ego_state_metadata import EgoStateSE3Metadata
 from py123d.geometry import PoseSE3
@@ -51,6 +51,29 @@ LIDAR_ID_MAPPING: Final[Dict[str, LidarID]] = {
     "lidar_rear": LidarID.LIDAR_BACK,
     "lidar_corner_left": LidarID.LIDAR_FRONT_LEFT,
     "lidar_corner_right": LidarID.LIDAR_FRONT_RIGHT,
+}
+
+# Lidar models, from the KITScenes devkit (https://github.com/KIT-MRT/kitscenes, docs/sensors.md): the roof lidar is a
+# Velodyne VLS-128 in the scenes of 2025 (1708 columns) and a Hesai OT128 in those of 2026 (7200 columns in the files:
+# 3600 firings x 2 returns), both with 128 rings; the corner lidars are Hesai PandarXT-32 (32 rings). The devkit does
+# not name the model of the four Seyond lidars (front, rear, left, right). They have no spinning head: one ring and
+# about 120 x 27 degrees seen, scanned line by line. No file gives the laser elevations.
+KITSCENES_VLS128_COLUMNS: Final[int] = 1708
+# The width of the organized cloud of the OT128: 3600 firings, stored twice (two returns) in the released files.
+KITSCENES_OT128_WIDTHS: Final[FrozenSet[int]] = frozenset({3600, 7200})
+KITSCENES_TOP_LIDAR_MODEL_VLS128: Final[LidarModel] = LidarModel(
+    "Velodyne VLS-128", LidarScanPattern.SPINNING, num_lasers=128
+)
+KITSCENES_TOP_LIDAR_MODEL_OT128: Final[LidarModel] = LidarModel(
+    "Hesai OT128", LidarScanPattern.SPINNING, num_lasers=128
+)
+KITSCENES_LIDAR_MODELS: Final[Dict[str, LidarModel]] = {
+    "lidar_corner_left": LidarModel("Hesai PandarXT-32", LidarScanPattern.SPINNING, num_lasers=32),
+    "lidar_corner_right": LidarModel("Hesai PandarXT-32", LidarScanPattern.SPINNING, num_lasers=32),
+    "lidar_front": LidarModel("Seyond (model not published)", LidarScanPattern.RASTER),
+    "lidar_rear": LidarModel("Seyond (model not published)", LidarScanPattern.RASTER),
+    "lidar_left": LidarModel("Seyond (model not published)", LidarScanPattern.RASTER),
+    "lidar_right": LidarModel("Seyond (model not published)", LidarScanPattern.RASTER),
 }
 
 # Continental ARS548 4D imaging radars. The side radars sit at the rear roof corners, facing ~120 deg backwards.

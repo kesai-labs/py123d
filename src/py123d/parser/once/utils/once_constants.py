@@ -3,7 +3,7 @@ from typing import Dict, List
 import numpy as np
 
 from py123d.datatypes.detections.box_detections_metadata import BoxDetectionsSE3Metadata
-from py123d.datatypes.sensors.lidar import LidarID, LidarMergedMetadata, LidarMetadata
+from py123d.datatypes.sensors.lidar import LidarID, LidarMergedMetadata, LidarMetadata, LidarModel, LidarScanPattern
 from py123d.datatypes.sensors.pinhole_camera import CameraID
 from py123d.datatypes.vehicle_state.ego_state_metadata import EgoStateSE3Metadata
 from py123d.geometry import PoseSE3
@@ -94,12 +94,17 @@ ONCE_EGO_STATE_SE3_METADATA = EgoStateSE3Metadata(
 
 ONCE_BOX_DETECTIONS_SE3_METADATA = BoxDetectionsSE3Metadata(box_detection_label_class=OnceBoxDetectionLabel)
 
+# The roof lidar: a spinning lidar with 40 beams (ONCE paper, arXiv:2106.11037, Sec. 3.1); its model is not published.
+# The files hold x, y, z and the intensity only, so there is no laser index, and no file gives the laser elevations.
+ONCE_LIDAR_MODEL = LidarModel("40-beam roof lidar (model not published)", LidarScanPattern.SPINNING, num_lasers=40)
+
 ONCE_LIDAR_MERGED_METADATA = LidarMergedMetadata(
     {
         LidarID.LIDAR_TOP: LidarMetadata(
             lidar_name=ONCE_LIDAR_NAME,
             lidar_id=LidarID.LIDAR_TOP,
             lidar_to_imu_se3=PoseSE3.identity(),
+            lidar_model=ONCE_LIDAR_MODEL,
         )
     }
 )

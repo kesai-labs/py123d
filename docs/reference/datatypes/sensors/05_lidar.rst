@@ -18,6 +18,15 @@ Lidar Metadata
    :exclude-members: __init__
    :autoclasstoc:
 
+.. autoclass:: py123d.datatypes.LidarModel
+   :members:
+   :exclude-members: __init__
+   :autoclasstoc:
+
+.. autoclass:: py123d.datatypes.LidarScanPattern
+   :no-inherited-members:
+   :exclude-members: __init__, __new__
+
 
 Lidar IDs
 ---------

@@ -10,7 +10,9 @@ import numpy.typing as npt
 from scipy.spatial.transform import Rotation
 
 from py123d.datatypes.sensors.ftheta_camera import FThetaIntrinsics
+from py123d.datatypes.sensors.lidar import LidarModel
 from py123d.geometry.pose import PoseSE3
+from py123d.parser.physical_ai_av.utils.physical_ai_av_constants import hyperion_lidar_model
 from py123d.parser.physical_ai_av.utils.physical_ai_av_helper import (  # noqa: F401  (re-exported)
     find_closest_index,
     quat_scalar_last_to_pose_se3,
@@ -27,6 +29,27 @@ _LINEAR_CDE_C_TOL_WARN = 1e-4  # log a warning when |c - 1| exceeds this
 
 if TYPE_CHECKING:
     from ncore.data import CuboidTrackObservation, FThetaCameraModelParameters
+
+
+def get_ncore_lidar_model(intrinsics_reader, lidar_sensor_id: str = "lidar_top_360fov") -> LidarModel:
+    """The :class:`LidarModel` of the roof lidar of an NCore clip, with the row elevations of its calibration.
+
+    The intrinsics component of a clip holds a ``RowOffsetStructuredSpinningLidarModelParameters`` for the lidar, with
+    the elevation of every row (``row_elevations_rad``). Row ``i`` is beam ``i`` of the ``model_element`` of every ray,
+    which :func:`~py123d.parser.ncore.ncore_sensor_io.load_ncore_point_cloud_data_from_path` keeps as
+    :attr:`~py123d.datatypes.LidarFeature.CHANNEL`.
+
+    :param intrinsics_reader: The ``IntrinsicsComponent.Reader`` of the clip.
+    :param lidar_sensor_id: The NCore id of the lidar.
+    :return: The Lidar model, without elevations if the clip has no lidar model.
+    """
+    row_elevations = None
+    try:
+        parameters = intrinsics_reader.get_lidar_model_parameters(lidar_sensor_id)
+        row_elevations = getattr(parameters, "row_elevations_rad", None)
+    except Exception as exc:  # The reader raises different errors for a clip without a lidar model.
+        logger.debug("No lidar model in the NCore intrinsics of %s: %s", lidar_sensor_id, exc)
+    return hyperion_lidar_model(None if row_elevations is None else np.asarray(row_elevations, dtype=np.float64))
 
 
 def ftheta_params_to_intrinsics(

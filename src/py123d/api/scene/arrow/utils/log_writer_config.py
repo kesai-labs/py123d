@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Literal, Optional
+from typing import Dict, Literal, Optional
 
 from py123d.common.io.camera.video_codec_config import VideoCodecConfig
+from py123d.common.io.lidar.per_lidar_codec import SMALLEST
 from py123d.common.io.lidar.point_cloud_codec_config import PointCloudCodecConfig
 from py123d.common.io.lidar.point_cloud_codec_registry import point_cloud_codec_names
 
@@ -27,8 +28,19 @@ class LogWriterConfig:
     # Lidars
     lidar_store_option: Literal["path", "binary"] = "path"
     # A name of py123d.common.io.lidar.point_cloud_codec_registry: "laz", "draco", "ipc_zstd", "ipc_lz4", "ipc",
-    # "kedec".
+    # "kedec", "spindle" (extra "spindle"). The codec of every lidar, unless one of the next two settings picks
+    # another (py123d.common.io.lidar.per_lidar_codec.lidar_codec_of).
     lidar_codec: Optional[str] = None
+    # The codec of the lidars whose lidar model (LidarMetadata.lidar_model) says SPINNING, e.g. "spindle". None: the
+    # codec above. A lidar without a lidar model, or one that does not spin, uses the next setting.
+    lidar_codec_spinning: Optional[str] = None
+    # The codec of the other lidars (no lidar model, or one that does not spin): a codec, or "smallest", which codes
+    # every sweep of such a lidar with lidar_codec and with lidar_codec_spinning and keeps the smaller blob. None: the
+    # codec lidar_codec.
+    lidar_codec_nonspinning: Optional[str] = None
+    # Codec by lidar, by the name of its LidarID (e.g. {"LIDAR_TOP": "spindle"}) or its lidar name. It comes first, and
+    # it routes the lidars of logs without lidar models (e.g. when transcoding).
+    lidar_codecs: Dict[str, str] = field(default_factory=dict)
     lidar_codec_config: PointCloudCodecConfig = field(default_factory=PointCloudCodecConfig)
     # Threads per lidar writer that encode binary blobs in parallel (rows keep their order); 1 encodes in the
     # converting thread.
@@ -66,8 +78,18 @@ class LogWriterConfig:
             "binary",
         }, f"Invalid Lidar store option, got {self.lidar_store_option}."
 
+        # Hydra passes mappings as DictConfig.
+        self.lidar_codecs = {
+            str(key): str(value) for key, value in (self.lidar_codecs or {}).items() if value is not None
+        }
         if self.lidar_store_option == "binary":
             assert self.lidar_codec in point_cloud_codec_names("lidar"), f"Invalid Lidar codec, got {self.lidar_codec}."
+            routed = [self.lidar_codec_spinning, self.lidar_codec_nonspinning] + list(self.lidar_codecs.values())
+            for codec in routed:
+                valid = point_cloud_codec_names("lidar") | {None, SMALLEST}
+                assert codec in valid, f"Invalid Lidar codec, got {codec}."
+            if SMALLEST in routed:
+                assert self.lidar_codec_spinning, f'The lidar codec "{SMALLEST}" needs lidar_codec_spinning.'
 
         assert self.radar_store_option in {
             "path",
