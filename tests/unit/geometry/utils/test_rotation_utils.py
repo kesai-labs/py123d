@@ -158,13 +158,28 @@ class TestRotationUtils:
                 euler_array_flat = euler_array.reshape((N, 3))
                 # Test against pyquaternion results
                 for i, q in enumerate(random_quat_array_flat):
+                    # pyquaternion's yaw_pitch_roll does not use the ZYX convention, so compare against
+                    # the ZYX angles of pyquaternion's rotation matrix instead.
                     pyq = PyQuaternion(array=q)
-                    # Convert to Euler angles using pyquaternion for comparison
-                    yaw, pitch, roll = pyq.yaw_pitch_roll
-                    euler_from_pyq = np.array([roll, pitch, yaw], dtype=np.float64)
+                    euler_from_pyq = get_euler_array_from_rotation_matrix(pyq.rotation_matrix)
 
                     # Check if conversion is correct
                     np.testing.assert_allclose(euler_array_flat[i], euler_from_pyq, atol=1e-6)
+
+        # Known case: yaw 30 deg, then pitch 10 deg, no roll
+        yaw, pitch = np.deg2rad(30.0), np.deg2rad(10.0)
+        quat = np.array(
+            [
+                np.cos(yaw / 2) * np.cos(pitch / 2),
+                -np.sin(yaw / 2) * np.sin(pitch / 2),
+                np.cos(yaw / 2) * np.sin(pitch / 2),
+                np.sin(yaw / 2) * np.cos(pitch / 2),
+            ]
+        )
+        euler = get_euler_array_from_quaternion_array(quat)
+        np.testing.assert_allclose(euler[EulerAnglesIndex.YAW], yaw, atol=1e-12)
+        np.testing.assert_allclose(euler[EulerAnglesIndex.PITCH], pitch, atol=1e-12)
+        np.testing.assert_allclose(euler[EulerAnglesIndex.ROLL], 0.0, atol=1e-12)
 
         # Test single-dim shape
         _test_by_shape((1,))

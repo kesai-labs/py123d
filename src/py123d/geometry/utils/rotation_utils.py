@@ -355,15 +355,16 @@ def get_euler_array_from_quaternion_array(quaternion_array: npt.NDArray[np.float
     )
 
     euler_angles = np.zeros_like(quaternion_array[..., :3])
+    # Tait-Bryan ZYX (yaw-pitch-roll), the same convention as get_euler_array_from_rotation_matrices.
     euler_angles[..., EulerAnglesIndex.YAW] = np.arctan2(
-        2 * (QW * QZ - QX * QY),
+        2 * (QW * QZ + QX * QY),
         1 - 2 * (QY**2 + QZ**2),
     )
     euler_angles[..., EulerAnglesIndex.PITCH] = np.arcsin(
-        np.clip(2 * (QW * QY + QZ * QX), -1.0, 1.0),
+        np.clip(2 * (QW * QY - QZ * QX), -1.0, 1.0),
     )
     euler_angles[..., EulerAnglesIndex.ROLL] = np.arctan2(
-        2 * (QW * QX - QY * QZ),
+        2 * (QW * QX + QY * QZ),
         1 - 2 * (QX**2 + QY**2),
     )
 
