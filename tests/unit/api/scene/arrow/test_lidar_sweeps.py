@@ -146,9 +146,11 @@ def _write_async_log(
     pose_times_us: List[int],
     box_times_us: List[int],
     sync_config: SyncConfig,
+    ego_times_us: Optional[List[int]] = None,
 ) -> Path:
     """A log converted asynchronously, its sync table built from the time stamps: sweep ``i`` lasts over
-    ``sweep_windows_us[i]`` with its points in the rig pose at ``pose_times_us[i]``, where the log has an ego state."""
+    ``sweep_windows_us[i]`` with its points in the rig pose at ``pose_times_us[i]``, where the log has an ego state
+    (``ego_times_us``: the times of the log's ego states instead)."""
     log_metadata = make_log_metadata(dataset=dataset, split=f"{dataset}_train")
     writer = ArrowLogWriter(
         LogWriterConfig(lidar_store_option="binary", lidar_codec="ipc", write_route=False, async_conversion=True),
@@ -158,7 +160,7 @@ def _write_async_log(
     )
     writer.reset(log_metadata)
     ego_metadata, box_metadata = _ego_metadata(), make_box_detections_metadata()
-    for time_us in pose_times_us:
+    for time_us in pose_times_us if ego_times_us is None else ego_times_us:
         writer.write_async(_ego_state(time_us, ego_metadata))
     for time_us in box_times_us:
         writer.write_async(BoxDetectionsSE3([], timestamp=Timestamp.from_us(time_us), metadata=box_metadata))
@@ -404,6 +406,83 @@ class TestSweepsOffTheSyncTable:
         for index in range(1, len(starts_us), 2):
             with pytest.raises(ValueError, match="shares no sync row with an ego state.*target_iteration_stride"):
                 read_lidar_sweep(log_dir, index)
+
+    @pytest.mark.parametrize(
+        "sync_config",
+        [
+            SyncConfig(reference_column="box_detections_se3.timestamp_us"),
+            SyncConfig(reference_column="ego_state_se3.timestamp_us"),
+            SyncConfig(reference_column="lidar.lidar_merged.end_timestamp_us"),
+            SyncConfig(
+                reference_column="lidar.lidar_merged.timestamp_us", direction_overrides={"ego_state_se3": "backward"}
+            ),
+            SyncConfig(
+                reference_column="lidar.lidar_merged.timestamp_us", direction_overrides={"ego_state_se3": "nearest"}
+            ),
+        ],
+        ids=["boxes", "ego", "sweep-end", "ego-backward", "ego-nearest"],
+    )
+    def test_a_sync_table_that_gives_a_sweep_another_frames_ego_state_is_refused(
+        self, tmp_path: Path, sync_config: SyncConfig
+    ):
+        """Sweeps with their points in the pose of the ego state on their sync row, mid-sweep (as WOD's), with ego
+        states and boxes at that time. Built from the time stamps with any other reference column than the sweep's
+        start, or the ego state's direction other than forward, the sync table puts a sweep on the row of the ego state
+        before or after its own: the log is not written."""
+        starts_us = [100_000 * i for i in range(4)]
+        poses_us = [start + POSE_INTO_SWEEP_US for start in starts_us]
+        with pytest.raises(ValueError, match="SYNC_EGO_STATE"):
+            _write_async_log(
+                tmp_path,
+                "wod-perception",
+                _merged(points_posed_at=SYNC_EGO_STATE),
+                [(start, start + SWEEP_US) for start in starts_us],
+                pose_times_us=poses_us,
+                box_times_us=poses_us,
+                sync_config=sync_config,
+            )
+
+    def test_a_sweep_on_sync_rows_with_several_ego_states_fails_alone(self, tmp_path: Path):
+        """A log written before the storage facts (WOD's: the points in the pose of the sync row's ego state), its sync
+        table built from the boxes' times with the nearest sweep and ego state: sweep 1 lands on the rows at 120 and
+        140 ms, with two ego states. Only that sweep cannot be read."""
+        starts_us = [100_000 * i for i in range(5)]
+        poses_us = [start + 20_000 for start in starts_us]
+        log_dir = _write_async_log(
+            tmp_path,
+            "wod-perception",
+            _merged(),
+            [(start, start + SWEEP_US) for start in starts_us],
+            pose_times_us=poses_us,
+            box_times_us=sorted(poses_us + [140_000]),
+            sync_config=SyncConfig(
+                reference_column="box_detections_se3.timestamp_us",
+                direction_overrides={"lidar": "nearest", "ego_state_se3": "nearest"},
+            ),
+            ego_times_us=sorted(poses_us + [140_000]),
+        )
+        for index in [0, 2, 3, 4]:
+            np.testing.assert_allclose(_in_world(read_lidar_sweep(log_dir, index)), WORLD_POINTS, atol=1e-4)
+        with pytest.raises(ValueError, match="row 1 of lidar.lidar_merged shares sync rows with several ego states"):
+            read_lidar_sweep(log_dir, 1)
+
+    def test_a_box_row_on_sync_rows_with_several_sweeps_gets_none(self, tmp_path: Path):
+        """The box at 130 ms is the nearest to the sync rows of the sweeps starting at 100 and 160 ms: it gets no sweep,
+        the other boxes theirs."""
+        starts_us = [0, 100_000, 160_000, 260_000, 360_000]
+        log_dir = _write_async_log(
+            tmp_path,
+            "wod-perception",
+            _merged(points_posed_at=SYNC_EGO_STATE),
+            [(start, start + SWEEP_US) for start in starts_us],
+            pose_times_us=[start + 20_000 for start in starts_us],
+            box_times_us=[0, 130_000, 260_000, 360_000],
+            sync_config=SyncConfig(
+                reference_column="lidar.lidar_merged.timestamp_us",
+                direction_overrides={"box_detections_se3": "nearest"},
+            ),
+        )
+        np.testing.assert_array_equal(box_detection_sweeps(log_dir), [0, -1, 3, 4])
 
     def test_boxes_whose_sweep_is_missing(self, tmp_path: Path):
         """The sweep at the second box row's time is not in the log: the row gets none, not the sweep before."""

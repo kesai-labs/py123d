@@ -314,6 +314,13 @@ the default settings every sweep does; a log converted with ``async_conversion=t
 (``target_iteration_stride`` or ``target_iteration_duration_s`` in its ``SyncConfig``) holds only every n-th sweep
 there.
 
+A synchronous conversion puts each sweep on the sync row of its own frame's ego state. An asynchronous one builds the
+sync table from time stamps, and gives each such sweep its own ego state only with the sweep's start
+(``lidar.<name>.timestamp_us``) as the reference column and the ego state's direction ``forward``, as the configurations
+of these four datasets set it; under other settings the conversion stops with an error. Logs converted before
+``points_posed_at`` existed may hold sweeps with the ego state of the frame before or after their own, and the reader
+cannot tell.
+
 .. _nuplan-sweep-times:
 
 nuPlan Sweep Times

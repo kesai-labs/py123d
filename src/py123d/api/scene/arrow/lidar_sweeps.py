@@ -193,8 +193,8 @@ def read_lidar_sweep(
 def box_detection_sweeps(
     log_dir: Union[Path, str], lidar_id: Union[LidarID, str] = LidarID.LIDAR_MERGED
 ) -> npt.NDArray[np.int64]:
-    """``[n]`` for every row of the log's box detections, the row of its sweep in the LiDAR's table (-1: none). A box
-    row shows the objects as that sweep scanned them.
+    """``[n]`` for every row of the log's box detections, the row of its sweep in the LiDAR's table (-1: none, or
+    several on its sync rows). A box row shows the objects as that sweep scanned them.
 
     Where the points of a sweep are in the pose at its start or end (``points_posed_at``), the box row's sweep is the
     one that starts or ends at the time of the boxes; the sync row of a log converted asynchronously can hold another
@@ -216,7 +216,7 @@ def box_detection_sweeps(
         return _nearest_rows(sweep_times_us, box_times_us, BOX_TIME_TOLERANCE_US)
 
     sweeps = np.full(box_table.num_rows, -1, np.int64)
-    boxes, lidars = _sync_pairs(log_dir, box_key, lidar_key)
+    boxes, lidars, _ = _sync_pairs(log_dir, box_key, lidar_key)
     sweeps[boxes] = lidars
     return sweeps
 
@@ -309,18 +309,20 @@ def _point_lidar_ids(
     return np.full(num_points, int(next(iter(metadatas))), np.uint8)
 
 
-def _sync_pairs(log_dir: Path, from_key: str, to_key: str) -> Tuple[npt.NDArray[np.int64], npt.NDArray[np.int64]]:
-    """The rows of ``from_key`` that share a sync row with a row of ``to_key``, and that row; one each."""
+def _sync_pairs(
+    log_dir: Path, from_key: str, to_key: str
+) -> Tuple[npt.NDArray[np.int64], npt.NDArray[np.int64], npt.NDArray[np.int64]]:
+    """The rows of ``from_key`` that share sync rows with a single row of ``to_key``, that row, and the rows of
+    ``from_key`` that share sync rows with several (left out of the pairs)."""
     sync = get_sync_table(log_dir)
     if from_key not in sync.column_names or to_key not in sync.column_names:
-        return np.zeros(0, np.int64), np.zeros(0, np.int64)
+        return np.zeros(0, np.int64), np.zeros(0, np.int64), np.zeros(0, np.int64)
     pairs = sync.select([from_key, to_key]).drop_null()
     rows = np.unique(np.c_[pairs[from_key].to_numpy(), pairs[to_key].to_numpy()].astype(np.int64), axis=0)
     from_rows, count = np.unique(rows[:, 0], return_counts=True)
-    if (count > 1).any():
-        row = int(from_rows[count > 1][0])
-        raise ValueError(f"{log_dir}: row {row} of {from_key} shares sync rows with several rows of {to_key}")
-    return rows[:, 0], rows[:, 1]
+    several = from_rows[count > 1]
+    single = ~np.isin(rows[:, 0], several)
+    return rows[single, 0], rows[single, 1], several
 
 
 def _nearest_rows(
@@ -340,7 +342,9 @@ def _nearest_rows(
 def _sync_ego_state(log_dir: Path, lidar_key: str, index: int) -> Tuple[npt.NDArray[np.int64], npt.NDArray[np.float64]]:
     """The ego state on the sync row of the sweep in row ``index``: its time ``[1]`` and IMU-to-global pose ``[1, 7]``."""
     ego_key = get_modality_key(ModalityType.EGO_STATE_SE3)
-    lidar_rows, ego_rows = _sync_pairs(log_dir, lidar_key, ego_key)
+    lidar_rows, ego_rows, several = _sync_pairs(log_dir, lidar_key, ego_key)
+    if index in several:
+        raise ValueError(f"{log_dir}: row {index} of {lidar_key} shares sync rows with several ego states")
     found = np.flatnonzero(lidar_rows == index)
     if len(found) == 0:
         # No ego state nearby in its place: the one nearest the sweep's middle is its sync row's in converted logs of

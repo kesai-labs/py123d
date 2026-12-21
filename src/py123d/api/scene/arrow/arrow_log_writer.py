@@ -54,6 +54,7 @@ from py123d.datatypes.modalities.base_modality import (
     BaseModality,
     BaseModalityMetadata,
     ModalityType,
+    get_modality_key,
     get_modality_type_from_key,
 )
 from py123d.datatypes.sensors.barometer import BarometerMetadata
@@ -89,13 +90,19 @@ def nearest_sync_rows(modality_ts: np.ndarray, sync_ts: np.ndarray) -> np.ndarra
     return match_frames(modality_ts, sync_ts, half_period)
 
 
-def _is_lidar_posed_at_sweep_end(modality_key: str, schema: pa.Schema) -> bool:
-    """Whether the table holds sweeps whose points are all in the ego pose at the sweep's end, by its metadata."""
+def _lidar_points_posed_at(modality_key: str, schema: pa.Schema) -> List[Optional[LidarPointsPosedAt]]:
+    """What the metadata of each LiDAR of a table states about the pose its points are in (none: not a LiDAR)."""
     if get_modality_type_from_key(modality_key) is not ModalityType.LIDAR:
-        return False
+        return []
     metadata = get_metadata_from_arrow_schema(schema, resolve_metadata_class(modality_key))
     lidars = list(metadata.values()) if isinstance(metadata, LidarMergedMetadata) else [metadata]
-    return len(lidars) > 0 and all(lidar.points_posed_at is LidarPointsPosedAt.SWEEP_END for lidar in lidars)
+    return [lidar.points_posed_at for lidar in lidars]
+
+
+def _is_lidar_posed_at_sweep_end(modality_key: str, schema: pa.Schema) -> bool:
+    """Whether the table holds sweeps whose points are all in the ego pose at the sweep's end, by its metadata."""
+    facts = _lidar_points_posed_at(modality_key, schema)
+    return len(facts) > 0 and all(fact is LidarPointsPosedAt.SWEEP_END for fact in facts)
 
 
 def _get_uuid_arrow_type() -> pa.DataType:
@@ -724,6 +731,7 @@ class ArrowLogWriter(BaseLogWriter):
 
         # Read timestamps from all written Arrow files using memory-mapped I/O.
         modality_timestamps: Dict[str, np.ndarray] = {}  # modality_key -> int64 timestamps
+        posed_at_sync_ego_state: List[str] = []  # LiDARs with points in the pose of their sync row's ego state
 
         for arrow_path in sorted(self._state.log_dir.glob("*.arrow")):
             if arrow_path.name in _NON_MODALITY_FILES:
@@ -760,6 +768,8 @@ class ArrowLogWriter(BaseLogWriter):
                     f"Timestamps in '{arrow_path}' column '{ts_col_name}' are not monotonically non-decreasing."
                 )
             modality_timestamps[modality_key] = ts_array
+            if LidarPointsPosedAt.SYNC_EGO_STATE in _lidar_points_posed_at(modality_key, table.schema):
+                posed_at_sync_ego_state.append(modality_key)
 
         # Extract reference timestamps.
         if ref_modality_key not in modality_timestamps:
@@ -767,6 +777,26 @@ class ArrowLogWriter(BaseLogWriter):
                 f"Reference modality '{ref_modality_key}' not found among written Arrow files "
                 f"({list(modality_timestamps.keys())}). Cannot build sync table."
             )
+
+        # The ego state of a sweep stored in its sync row's ego pose (SYNC_EGO_STATE) lies within the sweep. Built from
+        # time stamps, the table gives each such sweep its own ego state only when the sweep's start is the reference
+        # and the ego state is taken forward from it; otherwise a sweep lands on the row of the ego state before or
+        # after its own, which the reader cannot tell. (Ego states whose time stamps are off, as in PandaSet log 054,
+        # land on other sweeps' rows even so: such logs need a synchronous conversion.)
+        ego_key = get_modality_key(ModalityType.EGO_STATE_SE3)
+        ego_direction = self._sync_config.direction_of(ego_key)
+        for modality_key in posed_at_sync_ego_state:
+            reference = self._sync_config.reference_column
+            if ego_key in modality_timestamps and (
+                reference != f"{modality_key}.timestamp_us" or ego_direction != "forward"
+            ):
+                raise ValueError(
+                    f"{modality_key} stores its points in the pose of the ego state on their sync row "
+                    f"(SYNC_EGO_STATE). A sync table built from time stamps gives each sweep its own ego state only "
+                    f"with the reference column {modality_key}.timestamp_us and the ego state's direction 'forward', "
+                    f"not {reference} and '{ego_direction}'. Convert synchronously (async_conversion=false) or set "
+                    f"the SyncConfig so."
+                )
 
         ref_ts_array = modality_timestamps[ref_modality_key]
         sync_modality_keys = list(modality_timestamps.keys())
