@@ -52,7 +52,7 @@ def _spindle():
         ) from error
     if not hasattr(py123d_codec, "encode_point_cloud"):
         raise ImportError(
-            'The Spindle lidar codec needs spindle-lidar 1.1.1 or newer: pip install -U "py123d[spindle]"'
+            'The Spindle lidar codec needs spindle-lidar 1.2.0 or newer: pip install -U "py123d[spindle]"'
         )
     return py123d_codec
 
