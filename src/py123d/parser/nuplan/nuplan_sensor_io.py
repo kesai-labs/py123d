@@ -120,6 +120,9 @@ def nuplan_sweep_times(timestamp_us: int) -> Tuple[Timestamp, Timestamp]:
     nuPlan does not document this. Measured on moving cars seen by the top Lidar and by each of the 8 cameras (49 logs,
     14 Dec 2026): the Lidar turns clockwise from the front left (48 ms before the moment whose ego pose the points are
     in) over the front (40 ms) and the back (20 ms) to the left (8 ms), one turn of 50 ms that ends at that moment.
+
+    :param timestamp_us: The sweep's ``lidar_pc.timestamp`` in microseconds.
+    :return: The start and the end of the sweep.
     """
     return (
         Timestamp.from_us(timestamp_us - NUPLAN_LIDAR_SWEEP_DURATION_US),
