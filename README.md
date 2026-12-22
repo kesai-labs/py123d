@@ -31,6 +31,7 @@
 - **Multiple sensor codecs**: MP4/AV1/JPEG/PNG for cameras; LAZ/Draco/Arrow IPC/kedec for lidar.
 - **No sensor duplication**: Converted logs reference source camera/lidar files via relative paths, so you don't store sensors twice.
 - **Unified API**: Read cameras, lidar, maps, and labels through a single interface, regardless of the source dataset.
+- **Lidar sweeps placed correctly**: Datasets store their sweeps in the ego pose of different moments, some motion compensated and some not. `read_lidar_sweep` places them per dataset; see [Lidar Sweeps](https://kesai.eu/py123d/notes/conventions#lidar-sweeps) for what each one stores and what is not corrected.
 - **Built-in visualization**: interactive 3D viewer ([Viser](https://viser.studio/main/)), and [matplotlib](https://matplotlib.org/) plotting.
 
 ## 📦 Installation

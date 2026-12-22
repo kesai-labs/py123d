@@ -69,6 +69,12 @@ ZOD_LIDAR_DIODE_RANGES: List[Tuple[LidarID, str, int, int]] = [
     (LidarID.LIDAR_SIDE_LEFT, "vlp16_left", 145, 160),
 ]
 
+# The nominal time from one VLS-128 sweep to the next (about 9 Hz). The logs of ZOD Frames keep only every second
+# sweep before the keyframe, so it cannot be read off their sweep times. Median gap between sweep starts in converted
+# logs that keep every sweep (8 Dec 2026): 111,104 us in zod-mini Frames (10 logs), 111,111.5 us in Sequences (1 log),
+# 111,109 us in Drives (1 log).
+ZOD_LIDAR_SWEEP_PERIOD_US = 111_106
+
 # Points inside this box (in the VLS-128 frame: x right, y forward, z up) are returns from the ego vehicle, removed as
 # the devkit does by default (``zod/data_classes/sensor.py``, ``EGO_RETURNS_BOX``).
 ZOD_EGO_RETURNS_BOX = np.array([[-1.5, -3.0, -1.5], [1.5, 3.0, 0.5]], dtype=np.float64)
