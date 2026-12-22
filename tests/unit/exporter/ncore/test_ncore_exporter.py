@@ -1,0 +1,621 @@
+"""Tests of the 123D -> NCore exporter: its geometry and label conversion, which boxes it writes, its options, and
+synthetic logs exported and read back with NCore's own readers."""
+
+from dataclasses import fields
+from pathlib import Path
+from typing import Dict, List, Optional
+
+import numpy as np
+import pyarrow as pa
+import pytest
+
+pytest.importorskip("ncore", reason="the NCore exporter needs the 'ncore' extra")
+
+import hydra  # noqa: E402
+from hydra import compose, initialize_config_module  # noqa: E402
+from ncore.data import LabelSource  # noqa: E402
+from ncore.data.v4 import (  # noqa: E402
+    CuboidsComponent,
+    LidarSensorComponent,
+    PosesComponent,
+    SequenceComponentGroupsReader,
+)
+from omegaconf import OmegaConf  # noqa: E402
+from scipy.spatial.transform import Rotation  # noqa: E402
+
+import py123d.script  # noqa: E402
+from py123d.api.scene.arrow.arrow_scene_api import ArrowSceneAPI  # noqa: E402
+from py123d.api.scene.arrow.modalities.arrow_box_detections_se3 import ArrowBoxDetectionsSE3Writer  # noqa: E402
+from py123d.api.scene.arrow.modalities.arrow_lidar import ArrowLidarWriter  # noqa: E402
+from py123d.api.utils.arrow_metadata_utils import add_metadata_to_arrow_schema  # noqa: E402
+from py123d.datatypes import Timestamp  # noqa: E402
+from py123d.datatypes.detections.box_detections import (  # noqa: E402
+    BoxDetectionAttributes,
+    BoxDetectionSE3,
+    BoxDetectionsSE3,
+)
+from py123d.datatypes.detections.box_detections_metadata import BoxDetectionsSE3Metadata  # noqa: E402
+from py123d.datatypes.sensors.base_camera import CameraID  # noqa: E402
+from py123d.datatypes.sensors.ftheta_camera import FThetaCameraMetadata, FThetaIntrinsics  # noqa: E402
+from py123d.datatypes.sensors.lidar import (  # noqa: E402
+    Lidar,
+    LidarFeature,
+    LidarID,
+    LidarMergedMetadata,
+    LidarMetadata,
+)
+from py123d.datatypes.vehicle_state.dynamic_state import DynamicStateSE3Index  # noqa: E402
+from py123d.datatypes.vehicle_state.ego_state_metadata import EgoStateSE3Metadata  # noqa: E402
+from py123d.exporter.ncore.ncore_exporter import (  # noqa: E402
+    NUREC_CLASS_NAMES,
+    NCoreExportConfig,
+    PoseInterpolator,
+    _cuboid_observations,
+    cuboid_observation,
+    export_log_to_ncore,
+    level_world,
+    lidar_sensor_frame,
+    nurec_class_name,
+    rig_to_imu,
+    scaled_ftheta_parameters,
+    uncompensate,
+)
+from py123d.geometry import BoundingBoxSE3, PoseSE3, PoseSE3Index  # noqa: E402
+from py123d.parser.registry import (  # noqa: E402
+    AV2SensorBoxDetectionLabel,
+    NuPlanBoxDetectionLabel,
+    NuScenesBoxDetectionLabel,
+    PandasetBoxDetectionLabel,
+    PhysicalAIAVBoxDetectionLabel,
+    WODPerceptionBoxDetectionLabel,
+)
+
+from ...api.scene.conftest import (  # noqa: E402
+    make_ego_metadata,
+    make_log_metadata,
+    write_ego_arrow,
+    write_sync_arrow,
+)
+
+
+def _pose(yaw: float, pitch: float, roll: float, translation) -> np.ndarray:
+    pose = np.eye(4)
+    pose[:3, :3] = Rotation.from_euler("ZYX", [yaw, pitch, roll]).as_matrix()
+    pose[:3, 3] = translation
+    return pose
+
+
+class TestLevelWorld:
+    """The world frame of the sequence."""
+
+    def test_level_world_keeps_position_and_yaw_and_drops_pitch_and_roll(self):
+        world = level_world(_pose(0.7, 0.05, -0.03, [10.0, 20.0, 3.0]))
+        assert world[:3, 3] == pytest.approx([10.0, 20.0, 3.0])
+        assert world[:3, 2] == pytest.approx([0.0, 0.0, 1.0])
+        assert np.arctan2(world[1, 0], world[0, 0]) == pytest.approx(0.7)
+
+
+class TestLidarSensorFrame:
+    """The sensor frames of the exported lidars."""
+
+    def test_a_spinning_lidar_keeps_its_frame(self):
+        lidar_to_rig = _pose(0.0124 * 2, -0.0076, 0.0, [1.126, 0.0, 1.897])
+        assert lidar_sensor_frame(lidar_to_rig) == pytest.approx(lidar_to_rig)
+
+    def test_a_forward_looking_lidar_gets_x_along_its_boresight_and_z_up(self):
+        lidar_to_rig = np.eye(4)
+        lidar_to_rig[:3, :3] = np.array(
+            [[0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]]
+        )  # sensor z = rig x (forward)
+        lidar_to_rig[:3, 3] = [3.6, 0.0, 0.6]
+        frame = lidar_sensor_frame(lidar_to_rig)
+        assert frame[:3, 0] == pytest.approx([1.0, 0.0, 0.0]) and frame[:3, 2] == pytest.approx([0.0, 0.0, 1.0])
+        assert frame[:3, 3] == pytest.approx([3.6, 0.0, 0.6])
+        assert np.linalg.det(frame[:3, :3]) == pytest.approx(1.0)
+
+
+def _camera(width: int = 3840, height: int = 2160) -> FThetaCameraMetadata:
+    forward = [0.0, 1900.0, 0.0, 0.0, 0.0, 0.0]  # pixel radius = 1900 * angle
+    backward = [0.0, 1 / 1900.0, 0.0, 0.0, 0.0, 0.0]
+    intrinsics = FThetaIntrinsics.from_array(np.array([1919.5, 1079.5, *forward, *backward]))
+    return FThetaCameraMetadata(
+        camera_name="camera_f",
+        camera_id=CameraID.FTCAM_F0,
+        intrinsics=intrinsics,
+        width=width,
+        height=height,
+        camera_to_imu_se3=PoseSE3.identity(),
+    )
+
+
+class TestScaledFThetaParameters:
+    """The intrinsics of the scaled images."""
+
+    def test_scaled_ftheta_parameters_scale_the_image_and_keep_the_angles(self):
+        parameters = scaled_ftheta_parameters(_camera(), 0.5)
+        assert parameters.resolution.tolist() == [1920, 1080]
+        assert parameters.principal_point == pytest.approx([959.5, 539.5])  # the image centre stays the image centre
+        assert parameters.angle_to_pixeldist_poly[1] == pytest.approx(950.0)
+        assert parameters.pixeldist_to_angle_poly[1] == pytest.approx(1 / 950.0)
+        corner_radius = np.hypot(960.0, 540.0)
+        assert parameters.max_angle == pytest.approx(corner_radius / 950.0, rel=1e-5)
+
+    def test_full_scale_keeps_the_intrinsics(self):
+        parameters = scaled_ftheta_parameters(_camera(), 1.0)
+        assert parameters.resolution.tolist() == [3840, 2160] and parameters.principal_point == pytest.approx(
+            [1919.5, 1079.5]
+        )
+
+
+class TestCuboidObservation:
+    """One box as an NCore cuboid observation."""
+
+    def test_a_box_is_placed_in_the_levelled_world_with_its_class_renamed(self):
+        world_to_global = _pose(np.pi / 2, 0.0, 0.0, [100.0, 50.0, 2.0])  # the world's x axis points along global y
+        box = np.array(
+            [100.0, 60.0, 3.0, np.cos(np.pi / 4), 0.0, 0.0, np.sin(np.pi / 4), 4.5, 1.9, 1.6]
+        )  # heading: global y
+        observation = cuboid_observation(
+            "track_7", PandasetBoxDetectionLabel.CAR, box, 1_000, np.linalg.inv(world_to_global), NCoreExportConfig()
+        )
+        assert observation.bbox3.centroid == pytest.approx((10.0, 0.0, 1.0))
+        assert observation.bbox3.rot == pytest.approx((0.0, 0.0, 0.0), abs=1e-9)
+        assert observation.bbox3.dim == pytest.approx((4.5, 1.9, 1.6))
+        assert (observation.track_id, observation.class_id, observation.timestamp_us) == (
+            "track_7",
+            "automobile",
+            1_000,
+        )
+        assert observation.source == LabelSource.AUTOLABEL and observation.reference_frame_id == "world"
+
+    def test_an_unmapped_class_keeps_its_lower_case_name(self):
+        box = np.array([0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0])
+        observation = cuboid_observation(
+            "t", NuPlanBoxDetectionLabel.TRAFFIC_CONE, box, 0, np.eye(4), NCoreExportConfig()
+        )
+        assert observation.class_id == "traffic_cone"
+
+
+class TestNuRecClassName:
+    """The NuRec class names of the box labels."""
+
+    @pytest.mark.parametrize(
+        "label, class_name",
+        [
+            (NuScenesBoxDetectionLabel.VEHICLE_CAR, "automobile"),
+            (NuScenesBoxDetectionLabel.HUMAN_PEDESTRIAN_ADULT, "pedestrian"),
+            (NuScenesBoxDetectionLabel.VEHICLE_MOTORCYCLE, "bicycle"),
+            (NuPlanBoxDetectionLabel.VEHICLE, "automobile"),
+            (WODPerceptionBoxDetectionLabel.TYPE_VEHICLE, "automobile"),
+            (AV2SensorBoxDetectionLabel.REGULAR_VEHICLE, "automobile"),
+            (PhysicalAIAVBoxDetectionLabel.PERSON, "pedestrian"),
+            (PhysicalAIAVBoxDetectionLabel.HEAVY_TRUCK, "heavy_truck"),  # already a NuRec name
+            (PandasetBoxDetectionLabel.CAR, "automobile"),  # renamed through cuboid_class_names
+        ],
+    )
+    def test_the_labels_of_every_dataset_get_a_nurec_class(self, label, class_name):
+        assert nurec_class_name(label, NUREC_CLASS_NAMES) == class_name
+
+    def test_a_two_wheeler_label_mapped_to_itself_keeps_its_name(self):
+        """A label for parked two-wheelers is mapped to itself, so that NuRec does not move its boxes as a bicycle."""
+        label = WODPerceptionBoxDetectionLabel.TYPE_CYCLIST
+        assert nurec_class_name(label, NUREC_CLASS_NAMES) == "bicycle"
+        assert nurec_class_name(label, {**NUREC_CLASS_NAMES, "type_cyclist": "type_cyclist"}) == "type_cyclist"
+
+    def test_moving_classes_get_the_names_of_nurec_s_layers(self):
+        # NuRec keeps a track only if its class name is in a dynamic layer's label_classes (26.11:
+        # configs/model/gaussians/composite/dynamic_gaussians_road.yaml)
+        assert NUREC_CLASS_NAMES == {
+            "car": "automobile",
+            "van": "automobile",
+            "truck": "heavy_truck",
+            "bus": "bus",
+            "trailer": "trailer",
+            "construction_vehicle": "Other Vehicle - Construction Vehicle",
+            "emergency_vehicle": "Emergency Vehicle",
+            "train": "train_or_tram_car",
+            "motorcycle": "motorcycle",
+            "bicycle": "bicycle",
+            "scooter": "Personal mobility device",
+            "pedestrian": "pedestrian",
+            "traffic_officer": "pedestrian",
+        }
+
+
+class TestRigToImu:
+    """The NCore rig in the IMU frame."""
+
+    def test_the_rig_is_the_rear_axle_on_the_ground(self):
+        rear_axle_to_imu = _pose(0.0, 0.0, 0.0, [-1.3, 0.0, -0.2])  # the IMU 1.3 m ahead of the axle, 0.2 m above it
+        center_to_imu = _pose(0.0, 0.0, 0.0, [0.1, 0.0, 0.35])  # the box centre 0.55 m above the axle
+        rig = rig_to_imu(rear_axle_to_imu, center_to_imu, height=1.5)
+        assert rig[:3, 3] == pytest.approx([-1.3, 0.0, -0.2 - 0.2])  # 0.75 m below the centre
+        assert rig[:3, :3] == pytest.approx(np.eye(3))
+
+    def test_the_rig_of_an_imu_on_the_ground_at_the_rear_axle_is_the_imu(self):
+        rig = rig_to_imu(np.eye(4), _pose(0.0, 0.0, 0.0, [1.3, 0.0, 0.75]), height=1.5)  # centre 0.75 m above the IMU
+        assert rig == pytest.approx(np.eye(4))
+
+
+def _turning_trajectory() -> PoseInterpolator:
+    times = np.arange(0, 200_001, 50_000)
+    poses = np.stack([_pose(0.4 * t / 1e6, 0.0, 0.0, [15.0 * t / 1e6, 0.0, 0.0]) for t in times])
+    return PoseInterpolator(times, poses)
+
+
+class TestPoseInterpolator:
+    """Poses between the ego states."""
+
+    def test_the_pose_interpolator_is_linear_in_position_and_clamped(self):
+        poses = _turning_trajectory()
+        assert poses([25_000])[0][:3, 3] == pytest.approx([0.375, 0.0, 0.0])
+        assert np.arctan2(poses([25_000])[0][1, 0], poses([25_000])[0][0, 0]) == pytest.approx(0.01)
+        assert poses([-10, 900_000])[:, 0, 3] == pytest.approx([0.0, 3.0])
+
+
+class TestUncompensate:
+    """Compensated points moved back to where the sensor measured them."""
+
+    def test_uncompensate_puts_every_point_where_the_sensor_saw_it(self):
+        poses = _turning_trajectory()
+        rng = np.random.default_rng(0)
+        point_ts = rng.integers(0, 100_000, 50)
+        world = rng.uniform(-20.0, 20.0, (50, 3))  # static points in the global frame
+        reference = poses([50_000])[0]
+        compensated = (world - reference[:3, 3]) @ reference[:3, :3]  # all in the body frame at 50 ms
+        raw = uncompensate(compensated, point_ts, 50_000, poses)
+        at_point_time = poses(point_ts)
+        assert np.einsum("nij,nj->ni", at_point_time[:, :3, :3], raw) + at_point_time[:, :3, 3] == pytest.approx(world)
+        assert not np.allclose(raw, compensated)
+
+
+NUM_ROWS, TIMESTEP_US = 3, 1_000_000
+#: token -> label and the x position in each of the three box frames (None: not seen)
+TRACKS = {
+    "parked_bicycle": (NuScenesBoxDetectionLabel.VEHICLE_BICYCLE, [5.0, 5.0, 5.4]),
+    "ridden_bicycle": (NuScenesBoxDetectionLabel.VEHICLE_BICYCLE, [5.0, 6.5, 5.0]),  # ends where it started
+    "parked_motorcycle": (NuScenesBoxDetectionLabel.VEHICLE_MOTORCYCLE, [8.0, 8.0, 8.0]),
+    "parked_car": (NuScenesBoxDetectionLabel.VEHICLE_CAR, [9.0, 9.0, 9.0]),
+    "briefly_seen_bicycle": (
+        NuScenesBoxDetectionLabel.VEHICLE_BICYCLE,
+        [None, None, 3.0],
+    ),  # one box: parked or not, nobody knows
+}
+
+
+def _exported_tracks(tmp_path: Path, config: NCoreExportConfig) -> set:
+    log_dir = tmp_path / "test-dataset_train" / "log_001"
+    log_dir.mkdir(parents=True)
+    ego_metadata, metadata = (
+        make_ego_metadata(),
+        BoxDetectionsSE3Metadata(box_detection_label_class=NuScenesBoxDetectionLabel),
+    )
+    write_ego_arrow(log_dir, NUM_ROWS, TIMESTEP_US, ego_metadata)
+    rows = {ego_metadata.modality_key: list(range(NUM_ROWS))}
+    write_sync_arrow(log_dir, NUM_ROWS, TIMESTEP_US, make_log_metadata(), rows)
+    writer = ArrowBoxDetectionsSE3Writer(log_dir=log_dir, metadata=metadata)
+    for row in range(NUM_ROWS):
+        boxes = [
+            BoxDetectionSE3(
+                BoxDetectionAttributes(label, token),
+                BoundingBoxSE3(PoseSE3(x[row], 0.0, 0.0, 1.0, 0.0, 0.0, 0.0), 2.0, 1.0, 1.5),
+            )
+            for token, (label, x) in TRACKS.items()
+            if x[row] is not None
+        ]
+        writer.write_modality(BoxDetectionsSE3(boxes, Timestamp.from_us(row * TIMESTEP_US), metadata))
+    writer.close()
+    interval = (0, NUM_ROWS * TIMESTEP_US)
+    return {o.track_id for o in _cuboid_observations(ArrowSceneAPI(log_dir), log_dir, interval, np.eye(4), config)}
+
+
+class TestParkedTwoWheelers:
+    """Which boxes of a log the exporter writes."""
+
+    def test_parked_two_wheelers_stay_in_the_background(self, tmp_path: Path):
+        assert _exported_tracks(tmp_path, NCoreExportConfig()) == {
+            "ridden_bicycle",
+            "parked_car",
+            "briefly_seen_bicycle",
+        }
+
+    def test_two_wheelers_seen_for_less_than_the_minimum_time_are_kept(self, tmp_path: Path):
+        config = NCoreExportConfig(parked_two_wheeler_min_s=2.5)  # the boxes span 2 s
+        assert _exported_tracks(tmp_path, config) == set(TRACKS)
+
+    def test_parked_two_wheelers_are_exported_on_request(self, tmp_path: Path):
+        assert _exported_tracks(tmp_path, NCoreExportConfig(parked_two_wheeler_m=None)) == set(TRACKS)
+
+
+class TestNCoreExportConfig:
+    """The options, and that every one can be set from the command line."""
+
+    def test_the_options_hold_no_values_of_one_camera_system(self):
+        assert NCoreExportConfig().rolling_shutter_us == 0  # a global shutter, unless the caller knows better
+
+    def test_every_option_is_in_the_command_s_config(self):
+        config = OmegaConf.load(
+            Path(py123d.script.__file__).parent / "config/export_ncore/default_export_ncore.yaml"
+        ).config
+        assert {key for key in config if not key.startswith("_")} == {field.name for field in fields(NCoreExportConfig)}
+        assert OmegaConf.to_container(config.cuboid_class_names) == NUREC_CLASS_NAMES
+
+    def test_a_class_name_added_on_the_command_line_keeps_the_others(self):
+        overrides = [
+            "log_dir=log",
+            "output_dir=out",
+            "+config.cuboid_class_names.parked_two_wheeler=parked_two_wheeler",
+        ]
+        with initialize_config_module(config_module="py123d.script.config.export_ncore", version_base=None):
+            config = hydra.utils.instantiate(compose(config_name="default_export_ncore", overrides=overrides).config)
+        assert config.cuboid_class_names == {**NUREC_CLASS_NAMES, "parked_two_wheeler": "parked_two_wheeler"}
+
+
+EGO_STEP_US, NUM_EGO = 100_000, 11  # 10 Hz for 1 s
+SWEEP_US, POINTS_PER_SWEEP = 90_000, 400
+#: a rear axle 1.3 m behind and 0.3 m below the IMU; the box centre 0.8 m (half the height) above the rear axle
+EGO_METADATA = EgoStateSE3Metadata(
+    vehicle_name="test_vehicle",
+    width=2.0,
+    length=4.5,
+    height=1.6,
+    wheel_base=2.8,
+    center_to_imu_se3=PoseSE3(0.0, 0.0, 0.5, 1.0, 0.0, 0.0, 0.0),
+    rear_axle_to_imu_se3=PoseSE3(-1.3, 0.0, -0.3, 1.0, 0.0, 0.0, 0.0),
+)
+
+
+LIDARS = {
+    LidarID.LIDAR_TOP: LidarMetadata("top", LidarID.LIDAR_TOP, PoseSE3(0.2, 0.0, 1.5, 1.0, 0.0, 0.0, 0.0)),
+    LidarID.LIDAR_FRONT: LidarMetadata("front", LidarID.LIDAR_FRONT, PoseSE3(2.5, 0.0, 0.3, 1.0, 0.0, 0.0, 0.0)),
+}
+
+
+def _imu_to_global(timestamps_us: np.ndarray) -> np.ndarray:
+    """A car at 12 m/s turning at 0.3 rad/s, sampled at the ego states."""
+    poses = np.tile(np.eye(4), (len(timestamps_us), 1, 1))
+    t = timestamps_us / 1e6
+    poses[:, :3, :3] = Rotation.from_euler("Z", (0.5 + 0.3 * t)[:, None]).as_matrix()
+    poses[:, :3, 3] = np.stack([100.0 + 12.0 * t, 50.0 + 2.0 * t, 3.0 + 0.1 * t], axis=1)
+    return poses
+
+
+EGO_TS = np.arange(NUM_EGO, dtype=np.int64) * EGO_STEP_US
+
+
+TRAJECTORY = PoseInterpolator(EGO_TS, _imu_to_global(EGO_TS))  # the exporter interpolates between ego states, too
+
+
+STATIC_POINTS = np.random.default_rng(7).uniform([-30.0, -30.0, -2.0], [30.0, 30.0, 4.0], (POINTS_PER_SWEEP, 3))
+STATIC_POINTS = STATIC_POINTS[np.linalg.norm(STATIC_POINTS[:, :2], axis=1) > 8.0] + [100.0, 50.0, 3.0]
+
+
+def _write_ego(log_dir: Path) -> None:
+    key = EGO_METADATA.modality_key
+    poses = [PoseSE3.from_transformation_matrix(pose).tolist() for pose in _imu_to_global(EGO_TS)]
+    schema = pa.schema(
+        [
+            (f"{key}.timestamp_us", pa.int64()),
+            (f"{key}.imu_se3", pa.list_(pa.float64(), len(PoseSE3Index))),
+            (f"{key}.dynamic_state_se3", pa.list_(pa.float64(), len(DynamicStateSE3Index))),
+        ]
+    )
+    table = pa.table(
+        {
+            f"{key}.timestamp_us": EGO_TS.tolist(),
+            f"{key}.imu_se3": poses,
+            f"{key}.dynamic_state_se3": [[0.0] * len(DynamicStateSE3Index)] * NUM_EGO,
+        },
+        schema=add_metadata_to_arrow_schema(schema, EGO_METADATA),
+    )
+    with pa.OSFile(str(log_dir / f"{key}.arrow"), "wb") as sink, pa.ipc.new_file(sink, table.schema) as writer:
+        writer.write_table(table)
+
+
+def _sweep(start_us: int, lidar_id: LidarID, compensated_to: Optional[int], with_times: bool) -> Lidar:
+    """The static points as one lidar measures them during ``[start, start + SWEEP_US]``, in the IMU frame: each at
+    its own time, or all compensated into the frame at ``compensated_to``."""
+    point_ts = np.linspace(start_us, start_us + SWEEP_US, len(STATIC_POINTS)).astype(np.int64)
+    poses = TRAJECTORY(point_ts if compensated_to is None else np.full(len(point_ts), compensated_to))
+    xyz = np.einsum("nji,nj->ni", poses[:, :3, :3], STATIC_POINTS - poses[:, :3, 3])
+    features = {
+        LidarFeature.IDS.serialize(): np.full(len(xyz), lidar_id.value, dtype=np.uint8),
+        LidarFeature.INTENSITY.serialize(): np.full(len(xyz), 51, dtype=np.uint8),
+    }
+    if with_times:
+        features[LidarFeature.TIMESTAMPS.serialize()] = point_ts
+    return Lidar(
+        timestamp=Timestamp.from_us(start_us),
+        timestamp_end=Timestamp.from_us(start_us + SWEEP_US),
+        metadata=LIDARS[lidar_id],
+        point_cloud_3d=xyz.astype(np.float32),
+        point_cloud_features=features,
+    )
+
+
+def _write_lidars(log_dir: Path, merged: bool, compensated: Optional[str], with_times: bool) -> None:
+    starts = range(0, (NUM_EGO - 1) * EGO_STEP_US, EGO_STEP_US)
+    tables = {LidarID.LIDAR_MERGED: list(LIDARS)} if merged else {lidar_id: [lidar_id] for lidar_id in LIDARS}
+    for table_id, lidar_ids in tables.items():
+        metadata = LidarMergedMetadata(dict(LIDARS)) if merged else LIDARS[table_id]
+        writer = ArrowLidarWriter(
+            log_dir=log_dir,
+            metadata=metadata,
+            log_metadata=make_log_metadata(),
+            lidar_store_option="binary",
+            lidar_codec="ipc",
+        )
+        for start in starts:
+            reference = {None: None, "start": start, "end": start + SWEEP_US}[compensated]
+            parts = [_sweep(start, lidar_id, reference, with_times) for lidar_id in lidar_ids]
+            features = {
+                name: np.concatenate([p.point_cloud_features[name] for p in parts])
+                for name in parts[0].point_cloud_features
+            }
+            writer.write_modality(
+                Lidar(
+                    timestamp=parts[0].timestamp,
+                    timestamp_end=parts[0].timestamp_end,
+                    metadata=metadata,
+                    point_cloud_3d=np.concatenate([p.point_cloud_3d for p in parts]),
+                    point_cloud_features=features,
+                )
+            )
+        writer.close()
+
+
+def _write_boxes(log_dir: Path) -> None:
+    metadata = BoxDetectionsSE3Metadata(box_detection_label_class=NuScenesBoxDetectionLabel)
+    writer = ArrowBoxDetectionsSE3Writer(log_dir=log_dir, metadata=metadata)
+    for row in range(NUM_EGO):
+        box = BoundingBoxSE3(PoseSE3(110.0 + row, 52.0, 3.5, 1.0, 0.0, 0.0, 0.0), 4.5, 1.9, 1.6)
+        car = BoxDetectionSE3(BoxDetectionAttributes(NuScenesBoxDetectionLabel.VEHICLE_CAR, "car_1"), box)
+        writer.write_modality(BoxDetectionsSE3([car], Timestamp.from_us(row * EGO_STEP_US), metadata))
+    writer.close()
+
+
+def _make_log(tmp_path: Path, merged: bool = True, compensated: Optional[str] = None, with_times: bool = True) -> Path:
+    log_dir = tmp_path / "logs" / "test-dataset_train" / "log_001"
+    log_dir.mkdir(parents=True)
+    _write_ego(log_dir)
+    write_sync_arrow(
+        log_dir, NUM_EGO, EGO_STEP_US, make_log_metadata(), {EGO_METADATA.modality_key: list(range(NUM_EGO))}
+    )
+    _write_lidars(log_dir, merged, compensated, with_times)
+    _write_boxes(log_dir)
+    return log_dir
+
+
+def _read(sequence_json: Path) -> SequenceComponentGroupsReader:
+    return SequenceComponentGroupsReader([sequence_json])
+
+
+def _rays_in_world(reader: SequenceComponentGroupsReader) -> Dict[str, List[np.ndarray]]:
+    """Every exported return in the NCore world frame, placed with the rig pose at its own time stamp."""
+    poses = next(iter(reader.open_component_readers(PosesComponent.Reader).values()))
+    rig_poses, rig_ts = poses.get_dynamic_pose("rig", "world")
+    rig_to_world = PoseInterpolator(np.asarray(rig_ts, np.int64), np.asarray(rig_poses, np.float64))
+    world = {}
+    for name, lidar in reader.open_component_readers(LidarSensorComponent.Reader).items():
+        sensor_to_rig = np.asarray(poses.get_static_pose(name, "rig"), np.float64)
+        world[name] = []
+        for frame_end in lidar.frames_timestamps_us[:, 1]:
+            direction = lidar.get_frame_ray_bundle_data(int(frame_end), "direction").astype(np.float64)
+            point_ts = lidar.get_frame_ray_bundle_data(int(frame_end), "timestamp_us").astype(np.int64)
+            distance = lidar.get_frame_ray_bundle_return_data(int(frame_end), "distance_m", return_index=0)
+            in_sensor = direction * distance.astype(np.float64)[:, None]
+            in_rig = in_sensor @ sensor_to_rig[:3, :3].T + sensor_to_rig[:3, 3]
+            pose = rig_to_world(point_ts)
+            world[name].append(np.einsum("nij,nj->ni", pose[:, :3, :3], in_rig) + pose[:, :3, 3])
+    return world
+
+
+def _static_points_in_world(reader: SequenceComponentGroupsReader) -> np.ndarray:
+    poses = next(iter(reader.open_component_readers(PosesComponent.Reader).values()))
+    global_to_world = np.linalg.inv(np.asarray(poses.get_static_pose("world", "world_global"), np.float64))
+    return STATIC_POINTS @ global_to_world[:3, :3].T + global_to_world[:3, 3]
+
+
+def _assert_rays_hit_the_static_points(sequence_json: Path, lidars: set) -> None:
+    reader = _read(sequence_json)
+    world = _rays_in_world(reader)
+    assert set(world) == lidars
+    expected = _static_points_in_world(reader)
+    for name, sweeps in world.items():
+        assert len(sweeps) == NUM_EGO - 1, name
+        for points in sweeps:
+            nearest = np.min(np.linalg.norm(points[:, None] - expected[None], axis=2), axis=1)
+            assert nearest.max() < 2e-3, name  # float32 storage
+
+
+class TestExportLogToNCore:
+    """A synthetic log exported and read back with NCore's readers: the rays of every lidar land on the static
+    points they measured, whatever the lidar storage (merged or per sensor, as measured or compensated)."""
+
+    @pytest.mark.parametrize("merged", [True, False])
+    def test_measured_points_land_on_the_static_world(self, tmp_path: Path, merged: bool):
+        log_dir = _make_log(tmp_path, merged=merged)
+        sequence_json = export_log_to_ncore(log_dir, tmp_path / "out", NCoreExportConfig(cameras=[]))
+        _assert_rays_hit_the_static_points(sequence_json, {"lidar_top", "lidar_front"})
+
+    @pytest.mark.parametrize("compensated", ["start", "end"])
+    def test_compensated_points_are_moved_back_to_where_they_were_measured(self, tmp_path: Path, compensated: str):
+        log_dir = _make_log(tmp_path, compensated=compensated)
+        config = NCoreExportConfig(cameras=[], lidar_compensated_to=compensated)
+        _assert_rays_hit_the_static_points(
+            export_log_to_ncore(log_dir, tmp_path / "out", config), {"lidar_top", "lidar_front"}
+        )
+
+    def test_compensated_points_taken_as_measured_miss_the_static_world(self, tmp_path: Path):
+        """The check above can fail: a compensated log exported as measured lands off the static points."""
+        log_dir = _make_log(tmp_path, compensated="start")
+        with pytest.raises(AssertionError):
+            _assert_rays_hit_the_static_points(
+                export_log_to_ncore(log_dir, tmp_path / "out", NCoreExportConfig(cameras=[])),
+                {"lidar_top", "lidar_front"},
+            )
+
+    def test_a_log_without_point_time_stamps_needs_the_compensation_time(self, tmp_path: Path):
+        log_dir = _make_log(tmp_path, compensated="end", with_times=False)
+        with pytest.raises(ValueError, match="lidar_compensated_to"):
+            export_log_to_ncore(log_dir, tmp_path / "out", NCoreExportConfig(cameras=[]))
+        assert not (tmp_path / "out").exists()  # nothing written
+        config = NCoreExportConfig(cameras=[], lidar_compensated_to="end")
+        sequence_json = export_log_to_ncore(log_dir, tmp_path / "out", config)
+        reader = _read(sequence_json)
+        for lidar in reader.open_component_readers(LidarSensorComponent.Reader).values():
+            for start, end in lidar.frames_timestamps_us:
+                assert set(lidar.get_frame_ray_bundle_data(int(end), "timestamp_us").tolist()) == {
+                    int(start) + SWEEP_US
+                }
+        _assert_rays_hit_the_static_points(sequence_json, {"lidar_top", "lidar_front"})
+
+    def test_the_rig_is_the_rear_axle_on_the_ground(self, tmp_path: Path):
+        log_dir = _make_log(tmp_path)
+        reader = _read(export_log_to_ncore(log_dir, tmp_path / "out", NCoreExportConfig(cameras=[])))
+        bbox = reader.get_sequence_meta().generic_meta_data["vehicle-bbox"]
+        assert bbox["centroid"] == pytest.approx([1.3, 0.0, 0.8])  # half the height above the ground
+        poses = next(iter(reader.open_component_readers(PosesComponent.Reader).values()))
+        assert np.asarray(poses.get_static_pose("lidar_top", "rig"))[:3, 3] == pytest.approx([1.5, 0.0, 1.8])
+
+    def test_an_empty_list_exports_no_lidar_and_an_unknown_id_is_an_error(self, tmp_path: Path):
+        log_dir = _make_log(tmp_path)
+        reader = _read(export_log_to_ncore(log_dir, tmp_path / "out", NCoreExportConfig(cameras=[], lidars=[])))
+        assert reader.open_component_readers(LidarSensorComponent.Reader) == {}
+        with pytest.raises(ValueError, match="no lidar"):
+            export_log_to_ncore(log_dir, tmp_path / "out2", NCoreExportConfig(cameras=[], lidars=["lidar_back"]))
+        assert not (tmp_path / "out2").exists()
+
+    def test_one_lidar_of_a_merged_table(self, tmp_path: Path):
+        log_dir = _make_log(tmp_path)
+        config = NCoreExportConfig(cameras=[], lidars=["lidar_front"])
+        _assert_rays_hit_the_static_points(export_log_to_ncore(log_dir, tmp_path / "out", config), {"lidar_front"})
+
+    def test_unreadable_sweeps_are_left_out(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        log_dir = _make_log(tmp_path)
+        read = ArrowSceneAPI.get_lidar_at_timestamp
+
+        def without_the_third_sweep(self, timestamp, lidar_id, criteria="exact"):
+            return None if int(timestamp) == 2 * EGO_STEP_US else read(self, timestamp, lidar_id, criteria)
+
+        monkeypatch.setattr(ArrowSceneAPI, "get_lidar_at_timestamp", without_the_third_sweep)
+        reader = _read(export_log_to_ncore(log_dir, tmp_path / "out", NCoreExportConfig(cameras=[])))
+        for lidar in reader.open_component_readers(LidarSensorComponent.Reader).values():
+            assert len(lidar.frames_timestamps_us) == NUM_EGO - 2
+            assert 2 * EGO_STEP_US not in lidar.frames_timestamps_us[:, 0].tolist()
+
+    def test_the_boxes_get_nurec_class_names(self, tmp_path: Path):
+        log_dir = _make_log(tmp_path)
+        reader = _read(export_log_to_ncore(log_dir, tmp_path / "out", NCoreExportConfig(cameras=[], lidars=[])))
+        observations = list(reader.open_component_readers(CuboidsComponent.Reader)["autolabel"].get_observations())
+        assert {o.class_id for o in observations} == {"automobile"}
+        assert len(observations) == NUM_EGO - 1  # the window is half open at its end
+
+    def test_boxes_the_scene_cannot_read_are_an_error(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        log_dir = _make_log(tmp_path)
+        monkeypatch.setattr(
+            ArrowSceneAPI, "get_box_detections_se3_metadata", lambda self: None
+        )  # an unknown label class
+        with pytest.raises(ValueError, match="box_detections_se3.arrow cannot be read"):
+            export_log_to_ncore(log_dir, tmp_path / "out", NCoreExportConfig(cameras=[]))
+        assert not (tmp_path / "out").exists()
