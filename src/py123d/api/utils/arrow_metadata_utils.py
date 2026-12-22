@@ -73,6 +73,7 @@ def _get_modality_metadata_registry() -> Dict[ModalityType, Any]:
     """
     from py123d.datatypes.custom.custom_modality import CustomModalityMetadata
     from py123d.datatypes.detections.box_detections_2d import BoxDetections2DMetadata
+    from py123d.datatypes.detections.box_detections_evidence import BoxDetectionsEvidenceMetadata
     from py123d.datatypes.detections.box_detections_metadata import BoxDetectionsSE3Metadata
     from py123d.datatypes.detections.traffic_light_detections import TrafficLightDetectionsMetadata
     from py123d.datatypes.metadata.route_metadata import RouteMetadata
@@ -96,6 +97,7 @@ def _get_modality_metadata_registry() -> Dict[ModalityType, Any]:
         ModalityType.EGO_STATE_SE3: EgoStateSE3Metadata,
         ModalityType.BOX_DETECTIONS_SE3: BoxDetectionsSE3Metadata,
         ModalityType.BOX_DETECTIONS_2D: BoxDetections2DMetadata,
+        ModalityType.BOX_DETECTIONS_EVIDENCE: BoxDetectionsEvidenceMetadata,
         ModalityType.TRAFFIC_LIGHT_DETECTIONS: TrafficLightDetectionsMetadata,
         ModalityType.CAMERA: _CameraMetadataFactory,
         ModalityType.CAMERA_SEMANTIC: SegmentationCameraMetadata,
