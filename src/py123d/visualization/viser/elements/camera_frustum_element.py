@@ -18,7 +18,7 @@ from py123d.datatypes.sensors.base_camera import (
     ALL_PINHOLE_CAMERA_IDS,
 )
 from py123d.visualization.viser.elements.base_element import ElementContext, ViewerElement
-from py123d.visualization.viser.utils.display_isp import apply_display_isp
+from py123d.visualization.viser.utils.display_isp import display_image
 from py123d.visualization.viser.utils.parallel_fetch import fetch_parallel
 from py123d.visualization.viser.utils.view_utils import decompose_camera_pose, get_scene_center_pose
 
@@ -130,7 +130,7 @@ class CameraFrustumElement(ViewerElement):
             else:
                 raise ValueError(f"Unsupported camera metadata type: {type(camera.metadata)}")
 
-            image = apply_display_isp(camera.image, getattr(camera.metadata, "isp", None))
+            image = display_image(camera)
             return camera_position, camera_quaternion, fov, aspect, image
 
         def _apply_frustum_data(camera_type: CameraID, data) -> None:

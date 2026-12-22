@@ -23,6 +23,8 @@ import numpy as np
 import numpy.typing as npt
 from scipy.interpolate import PchipInterpolator
 
+from py123d.datatypes.sensors.base_camera import Camera
+
 # Default exponent for ISP blocks that do not declare storage_gamma (sRGB-style). Kesai
 # blocks declare 1.0: their parameters are fitted directly on the stored values.
 _DEFAULT_STORAGE_GAMMA: float = 2.2
@@ -78,6 +80,19 @@ def _build_luts(
         axis=-1,
     ).reshape(1, 256, 3)
     return input_lut, ccm, tone_lut
+
+
+def display_image(camera: Camera) -> Optional[npt.NDArray[np.uint8]]:
+    """The RGB image of a camera as the viewer shows it.
+
+    :param camera: The camera.
+    :return: The RGB image with the display-ISP block of the metadata applied, if there is one. The block is made for
+        stored colors, so an image whose colors were corrected when it was loaded is returned as it is.
+    """
+    image = camera.rgb_image
+    if camera.color_corrected:
+        return image
+    return apply_display_isp(image, getattr(camera.metadata, "isp", None))
 
 
 def apply_display_isp(image: npt.NDArray[np.uint8], isp: Optional[Dict[str, Any]]) -> npt.NDArray[np.uint8]:

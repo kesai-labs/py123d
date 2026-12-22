@@ -1,6 +1,6 @@
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Dict, Literal, Optional, Tuple, Union
+from typing import Any, Dict, Literal, Mapping, Optional, Tuple, Union
 
 import cv2
 import numpy as np
@@ -25,6 +25,7 @@ from py123d.common.io.camera.av1_camera_io import (
     read_av1_frame,
     resolve_av1_encoder,
 )
+from py123d.common.io.camera.color_correction import ColorCorrection, apply_color_correction
 from py123d.common.io.camera.jpeg_camera_io import (
     decode_image_from_jpeg_binary,
     encode_image_as_jpeg_binary,
@@ -52,7 +53,7 @@ from py123d.datatypes.modalities.base_modality import (
     ModalityType,
     get_modality_key,
 )
-from py123d.datatypes.sensors.base_camera import BaseCameraMetadata, Camera, CameraChannelType
+from py123d.datatypes.sensors.base_camera import BaseCameraMetadata, Camera, CameraChannelType, CameraID
 from py123d.datatypes.time.timestamp import Timestamp
 from py123d.geometry.geometry_index import PoseSE3Index
 from py123d.geometry.pose import PoseSE3
@@ -141,6 +142,11 @@ class ArrowCameraWriter(ArrowBaseModalityWriter):
 
     def write_modality(self, modality: BaseModality) -> None:
         assert isinstance(modality, (ParsedCamera, Camera)), f"Expected ParsedCamera or Camera, got {type(modality)}"
+        if isinstance(modality, Camera) and modality.color_corrected:
+            raise ValueError(
+                f"The image of {self._metadata.modality_key} is color_corrected, but the metadata describes the stored "
+                "image: load it without color_correction to write it."
+            )
         if self._camera_codec == "jpeg_binary":
             data: Union[str, bytes, int] = _get_jpeg_binary_from_camera_modality(modality)
         elif self._camera_codec == "png_binary":
@@ -359,10 +365,13 @@ class ArrowCameraReader(ArrowBaseModalityReader):
         dataset: str,
         scale: Optional[int] = None,
         log_dir: Optional[Path] = None,
+        color_correction: Optional[Mapping[CameraID, ColorCorrection]] = None,
         **kwargs,
     ) -> Optional[Camera]:
         assert isinstance(metadata, BaseCameraMetadata)
-        return _deserialize_camera(table, index, metadata, dataset, scale=scale, log_dir=log_dir)
+        return _deserialize_camera(
+            table, index, metadata, dataset, scale=scale, log_dir=log_dir, color_correction=color_correction
+        )
 
     @staticmethod
     def read_column_at_index(
@@ -505,9 +514,11 @@ def _deserialize_camera(
     dataset: str,
     scale: Optional[int] = None,
     log_dir: Optional[Path] = None,
+    color_correction: Optional[Mapping[CameraID, ColorCorrection]] = None,
 ) -> Optional[Camera]:
     """Deserialize a camera observation from Arrow table columns at the given row index."""
     modality_key = camera_metadata.modality_key
+    correction = _get_color_correction(camera_metadata, color_correction)
 
     camera_data_column = f"{modality_key}.data"
     camera_extrinsic_column = f"{modality_key}.camera_to_global_se3"
@@ -548,6 +559,8 @@ def _deserialize_camera(
         channel_type=camera_metadata.channel_type,
     )
     assert image is not None, "Failed to load camera image from Arrow table data."
+    if correction is not None:
+        image = apply_color_correction(image, correction)
     return Camera(
         metadata=camera_metadata,
         image=image,
@@ -555,7 +568,32 @@ def _deserialize_camera(
         timestamp=Timestamp.from_us(timestamp_data),
         exposure_factor=exposure_factor,
         arrival_timestamp=read_arrival_timestamp(arrow_table, index, modality_key),
+        color_corrected=correction is not None,
     )
+
+
+def _get_color_correction(
+    metadata: BaseCameraMetadata, color_correction: Optional[Mapping[CameraID, ColorCorrection]]
+) -> Optional[ColorCorrection]:
+    """The color correction of a camera, or None if none was asked for or the camera has no RGB images.
+
+    :param metadata: The camera metadata.
+    :param color_correction: The corrections that the caller asked for, by camera.
+    :raises ValueError: If the camera has no entry, or if its images are not stored as the correction expects. A
+        correction that was asked for is never left out silently, so that corrected and stored colors do not get mixed.
+    """
+    if color_correction is None or metadata.channel_type != CameraChannelType.RGB:
+        return None
+    correction = color_correction.get(metadata.camera_id)
+    if correction is None:
+        raise ValueError(f"No color correction for {metadata.camera_id.serialize()}; got {list(color_correction)}.")
+    linearization_gamma = (getattr(metadata, "isp", None) or {}).get("linearization_gamma")
+    if linearization_gamma != correction.storage_gamma:
+        raise ValueError(
+            f"The color correction is for images stored with gamma {correction.storage_gamma}, but the metadata of "
+            f"{metadata.camera_id.serialize()} has isp linearization_gamma {linearization_gamma}."
+        )
+    return correction
 
 
 def _deserialize_data_column(

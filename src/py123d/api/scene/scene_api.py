@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import abc
-from typing import Dict, Iterator, List, Literal, Optional, Tuple, TypeVar, Union
+from typing import Dict, Iterator, List, Literal, Mapping, Optional, Tuple, TypeVar, Union
 
 import numpy as np
 import numpy.typing as npt
 
 from py123d.api.map.map_api import MapAPI
+from py123d.common.io.camera.color_correction import ColorCorrection
 from py123d.common.utils.enums import SerialIntEnum
 from py123d.datatypes import (
     BaseCameraMetadata,
@@ -519,6 +520,7 @@ class SceneAPI(abc.ABC):
         iteration: int,
         camera_id: Union[str, CameraID],
         scale: Optional[int] = None,
+        color_correction: Optional[Mapping[CameraID, ColorCorrection]] = None,
     ) -> Optional[Camera]:
         """Returns a :class:`~py123d.datatypes.Camera` at a given iteration, if available.
 
@@ -526,6 +528,10 @@ class SceneAPI(abc.ABC):
         :param camera_id: The camera ID, as a :class:`~py123d.datatypes.CameraID` or its lowercase name
             (e.g. ``"pcam_f0"``).
         :param scale: Optional downscale denominator, e.g. 2 for half size, 4 for quarter size.
+        :param color_correction: Optional color corrections by camera, e.g. from
+            :func:`~py123d.common.io.camera.color_correction.load_color_corrections`. If None, the image is returned
+            as stored. If given, the camera must have an entry and its images must be stored as the correction
+            expects, otherwise a ValueError is raised.
         :return: The camera, or None if not available.
         """
         camera_id = CameraID.from_arbitrary(camera_id)
@@ -534,6 +540,7 @@ class SceneAPI(abc.ABC):
             modality_type=ModalityType.CAMERA,
             modality_id=camera_id,
             scale=scale,
+            color_correction=color_correction,
         )
         return checked_optional_cast(camera, Camera)
 
@@ -543,6 +550,7 @@ class SceneAPI(abc.ABC):
         camera_id: Union[str, CameraID],
         criteria: Literal["exact", "nearest", "forward", "backward"] = "exact",
         scale: Optional[int] = None,
+        color_correction: Optional[Mapping[CameraID, ColorCorrection]] = None,
     ) -> Optional[Camera]:
         """Returns a :class:`~py123d.datatypes.Camera` at a given timestamp, if available.
 
@@ -555,6 +563,10 @@ class SceneAPI(abc.ABC):
             - "forward": Return data from the nearest timestamp that is greater than or equal to the requested timestamp.
             - "backward": Return data from the nearest timestamp that is less than or equal to the requested timestamp.
         :param scale: Optional downscale denominator, e.g. 2 for half size, 4 for quarter size.
+        :param color_correction: Optional color corrections by camera, e.g. from
+            :func:`~py123d.common.io.camera.color_correction.load_color_corrections`. If None, the image is returned
+            as stored. If given, the camera must have an entry and its images must be stored as the correction
+            expects, otherwise a ValueError is raised.
         :return: The camera, or None if not available.
         """
         camera_id = CameraID.from_arbitrary(camera_id)
@@ -564,6 +576,7 @@ class SceneAPI(abc.ABC):
             modality_id=camera_id,
             criteria=criteria,
             scale=scale,
+            color_correction=color_correction,
         )
         return checked_optional_cast(camera, Camera)
 

@@ -326,7 +326,15 @@ class BaseCameraMetadata(BaseModalityMetadata, abc.ABC):
 class Camera(BaseModality):
     """A camera observation: image, extrinsic pose, timestamp, and model-specific metadata."""
 
-    __slots__ = ("_metadata", "_image", "_camera_to_global_se3", "_timestamp", "_exposure_factor", "_arrival_timestamp")
+    __slots__ = (
+        "_metadata",
+        "_image",
+        "_camera_to_global_se3",
+        "_timestamp",
+        "_exposure_factor",
+        "_arrival_timestamp",
+        "_color_corrected",
+    )
 
     def __init__(
         self,
@@ -336,6 +344,7 @@ class Camera(BaseModality):
         timestamp: Timestamp,
         exposure_factor: Optional[float] = None,
         arrival_timestamp: Optional[Timestamp] = None,
+        color_corrected: bool = False,
     ) -> None:
         """Initialize a Camera instance.
 
@@ -347,6 +356,7 @@ class Camera(BaseModality):
             the stored image, if known (see :attr:`exposure_factor`).
         :param arrival_timestamp: Optional time the recording system received the measurement
             (see :attr:`~py123d.datatypes.BaseModality.arrival_timestamp`).
+        :param color_corrected: Whether the colors were corrected after loading (see :attr:`color_corrected`).
         """
         self._metadata = metadata
         self._image = image
@@ -354,6 +364,7 @@ class Camera(BaseModality):
         self._timestamp = timestamp
         self._exposure_factor = exposure_factor
         self._arrival_timestamp = arrival_timestamp
+        self._color_corrected = color_corrected
 
     @property
     def timestamp(self) -> Timestamp:
@@ -379,6 +390,11 @@ class Camera(BaseModality):
     def arrival_timestamp(self) -> Optional[Timestamp]:
         """The time the recording system received this measurement, if recorded."""
         return self._arrival_timestamp
+
+    @property
+    def color_corrected(self) -> bool:
+        """Whether the colors of the image were corrected after loading, so that they differ from the stored image."""
+        return self._color_corrected
 
     @property
     def image(self) -> npt.NDArray[np.uint8]:
