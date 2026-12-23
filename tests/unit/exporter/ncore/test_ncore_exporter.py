@@ -29,7 +29,7 @@ import py123d.script  # noqa: E402
 from py123d.api.scene.arrow.arrow_scene_api import ArrowSceneAPI  # noqa: E402
 from py123d.api.scene.arrow.modalities.arrow_box_detections_se3 import ArrowBoxDetectionsSE3Writer  # noqa: E402
 from py123d.api.scene.arrow.modalities.arrow_camera import ArrowCameraWriter  # noqa: E402
-from py123d.api.scene.arrow.modalities.arrow_lidar import ArrowLidarWriter  # noqa: E402
+from py123d.api.scene.arrow.modalities.arrow_lidar import ArrowLidarReader, ArrowLidarWriter  # noqa: E402
 from py123d.api.utils.arrow_metadata_utils import add_metadata_to_arrow_schema  # noqa: E402
 from py123d.datatypes import Timestamp  # noqa: E402
 from py123d.datatypes.detections.box_detections import (  # noqa: E402
@@ -678,16 +678,31 @@ class TestExportLogToNCore:
 
     def test_unreadable_sweeps_are_left_out(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         log_dir = _make_log(tmp_path)
-        read = ArrowSceneAPI.get_lidar_at_timestamp
+        read = ArrowLidarReader.read_at_index
 
-        def without_the_third_sweep(self, timestamp, lidar_id, criteria="exact"):
-            return None if int(timestamp) == 2 * EGO_STEP_US else read(self, timestamp, lidar_id, criteria)
+        def without_the_third_sweep(index, table, metadata, dataset, **kwargs):
+            return None if index == 2 else read(index, table, metadata, dataset, **kwargs)
 
-        monkeypatch.setattr(ArrowSceneAPI, "get_lidar_at_timestamp", without_the_third_sweep)
+        monkeypatch.setattr(ArrowLidarReader, "read_at_index", staticmethod(without_the_third_sweep))
         reader = _read(export_log_to_ncore(log_dir, tmp_path / "out", NCoreExportConfig(cameras=[])))
         for lidar in reader.open_component_readers(LidarSensorComponent.Reader).values():
             assert len(lidar.frames_timestamps_us) == NUM_EGO - 2
             assert 2 * EGO_STEP_US not in lidar.frames_timestamps_us[:, 0].tolist()
+
+    def test_sweeps_are_read_by_their_row_whatever_time_the_scene_finds_them_by(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        """A scene may find a sweep by its end and not by its start (a log whose points are in the pose at the end of
+        their sweep). The exporter does not depend on it: it reads the sweep of each row of the lidar table."""
+        log_dir = _make_log(tmp_path)
+        read = ArrowSceneAPI.get_lidar_at_timestamp
+
+        def by_the_end_of_the_sweep(self, timestamp, lidar_id, criteria="exact"):
+            return read(self, int(timestamp) - SWEEP_US, lidar_id, criteria)
+
+        monkeypatch.setattr(ArrowSceneAPI, "get_lidar_at_timestamp", by_the_end_of_the_sweep)
+        sequence_json = export_log_to_ncore(log_dir, tmp_path / "out", NCoreExportConfig(cameras=[]))
+        _assert_rays_hit_the_static_points(sequence_json, {"lidar_top", "lidar_front"})
 
     def test_the_boxes_get_nurec_class_names(self, tmp_path: Path):
         log_dir = _make_log(tmp_path)
