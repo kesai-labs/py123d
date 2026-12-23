@@ -21,9 +21,12 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install dependencies
+        # The ncore extra runs the NCore parser and exporter tests, which skip themselves without it. nvidia-ncore
+        # needs torch: the CPU wheels (about 200 MB) instead of the CUDA ones (several GB). --torch-backend takes
+        # only the packages of the PyTorch ecosystem from PyTorch's index; all others come from PyPI.
         run: |
           pip install uv
-          uv pip install --system -e ".[dev]"
+          uv pip install --system -e ".[dev,ncore]" --torch-backend cpu
       - name: Test with pytest
         run: |
           pytest tests/unit
