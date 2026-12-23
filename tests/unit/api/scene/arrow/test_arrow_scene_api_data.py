@@ -834,6 +834,92 @@ class TestSegmentationCameraConvenienceMethods:
 
 
 # ===========================================================================
+# Lidar sweeps by time
+# ===========================================================================
+
+
+def _write_lidar_log(tmp_path: Path, points_posed_at, ends_us: list):
+    """A log of Lidar sweeps of 50 ms that end at ``ends_us``, one per sync row, which state ``points_posed_at``."""
+    import numpy as np
+
+    from py123d.api.scene.arrow.modalities.arrow_lidar import ArrowLidarWriter
+    from py123d.datatypes.sensors.lidar import Lidar, LidarID, LidarMergedMetadata, LidarMetadata
+
+    log_dir = tmp_path / "test-dataset_train" / "log_001"
+    log_dir.mkdir(parents=True)
+    log_meta = make_log_metadata()
+    top = LidarMetadata(lidar_name="top", lidar_id=LidarID.LIDAR_TOP, points_posed_at=points_posed_at)
+    lidar_meta = LidarMergedMetadata(lidar_metadata_dict={LidarID.LIDAR_TOP: top})
+    writer = ArrowLidarWriter(log_dir, lidar_meta, log_meta, lidar_store_option="binary", lidar_codec="ipc")
+    for end_us in ends_us:
+        writer.write_modality(
+            Lidar(
+                timestamp=Timestamp.from_us(end_us - 50_000),
+                timestamp_end=Timestamp.from_us(end_us),
+                metadata=lidar_meta,
+                point_cloud_3d=np.zeros((3, 3), dtype=np.float32),
+                point_cloud_features={},
+            )
+        )
+    writer.close()
+    write_sync_arrow(log_dir, len(ends_us), 100_000, log_meta, {lidar_meta.modality_key: list(range(len(ends_us)))})
+    num_future = len(ends_us) - 1
+    return log_dir, _make_scene_metadata(num_future_iterations=num_future, future_duration_s=0.1 * num_future)
+
+
+class TestLidarSweepsPosedAtTheirEndByTime:
+    """A sweep whose points are in the pose at its end (``SWEEP_END``) has that time in common with its boxes and its
+    ego state, so it is listed and found by its end. Where every sweep is kept the next one starts at that time, and
+    must not be found in its place; where every second one is kept no sweep starts at it."""
+
+    @pytest.fixture(params=[50_000, 100_000], ids=["every sweep", "every second sweep"])
+    def sweep_end_log(self, request, tmp_path: Path):
+        from py123d.datatypes.sensors.lidar import LidarPointsPosedAt
+
+        ends_us = [100_000 + request.param * index for index in range(5)]
+        log_dir, scene_meta = _write_lidar_log(tmp_path, LidarPointsPosedAt.SWEEP_END, ends_us)
+        return ArrowSceneAPI(log_dir, scene_meta), ends_us
+
+    @pytest.mark.parametrize("criteria", ["exact", "nearest", "forward", "backward"])
+    def test_the_sweep_of_an_iteration_is_found_at_its_end(self, sweep_end_log, criteria: str):
+        api, ends_us = sweep_end_log
+        for iteration, end_us in enumerate(ends_us):
+            at_iteration = api.get_lidar_at_iteration(iteration, "lidar_merged")
+            at_timestamp = api.get_lidar_at_timestamp(end_us, "lidar_merged", criteria=criteria)
+            assert at_iteration is not None and at_timestamp is not None
+            assert at_timestamp.timestamp_end == at_iteration.timestamp_end == Timestamp.from_us(end_us)
+
+    def test_the_sweeps_are_listed_by_their_ends(self, sweep_end_log):
+        api, ends_us = sweep_end_log
+        assert [timestamp.time_us for timestamp in api.get_all_lidar_timestamps("lidar_merged")] == ends_us
+
+    def test_each_listed_time_finds_its_own_sweep(self, sweep_end_log):
+        api, ends_us = sweep_end_log
+        found = [api.get_lidar_at_timestamp(t, "lidar_merged") for t in api.get_all_lidar_timestamps("lidar_merged")]
+        assert [lidar.timestamp_end.time_us for lidar in found] == ends_us
+
+    def test_the_sweeps_between_two_times_are_those_that_end_between_them(self, sweep_end_log):
+        api, ends_us = sweep_end_log
+        between = api.get_modality_between_timestamps(ends_us[1], ends_us[3], ModalityType.LIDAR, "lidar_merged")
+        assert [lidar.timestamp_end.time_us for lidar in between] == ends_us[1:3]
+
+    @pytest.mark.parametrize("points_posed_at", [None, "sweep_start"])
+    def test_other_sweeps_are_listed_and_found_by_their_start(self, tmp_path: Path, points_posed_at):
+        """Logs that do not state ``SWEEP_END``, as all converted before the fact existed, read as before."""
+        from py123d.datatypes.sensors.lidar import LidarPointsPosedAt
+
+        ends_us = [100_000 + 50_000 * index for index in range(5)]
+        starts_us = [end_us - 50_000 for end_us in ends_us]
+        stated = None if points_posed_at is None else LidarPointsPosedAt.from_arbitrary(points_posed_at)
+        api = ArrowSceneAPI(*_write_lidar_log(tmp_path, stated, ends_us))
+        assert [timestamp.time_us for timestamp in api.get_all_lidar_timestamps("lidar_merged")] == starts_us
+        found = [api.get_lidar_at_timestamp(start_us, "lidar_merged") for start_us in starts_us]
+        assert [lidar.timestamp.time_us for lidar in found] == starts_us
+        between = api.get_modality_between_timestamps(starts_us[1], starts_us[3], ModalityType.LIDAR, "lidar_merged")
+        assert [lidar.timestamp.time_us for lidar in between] == starts_us[1:3]
+
+
+# ===========================================================================
 # Map
 # ===========================================================================
 

@@ -348,7 +348,14 @@ Dataset Issues
 ~~~~~~~~~~~~~~
 
 * **Map:** The HD-Maps are only available in 2D.
-* **Camera & Lidar:** There are synchronization issues between the sensors and the ego vehicle state.
+* **Camera & Lidar:** There are synchronization issues between the sensors and the ego vehicle state. See :ref:`nuplan-sweep-times` for the Lidar.
+* **Lidar:** The time stamp of a sweep is its end. Logs converted before py123d 0.9.0 hold it as the start of the sweep
+  (``Lidar.timestamp``) and an end 50 ms after it; later logs hold it as ``Lidar.timestamp_end``, with the start 50 ms
+  before it. Reconvert the older logs for the corrected times;
+  :func:`~py123d.api.scene.arrow.lidar_sweeps.read_lidar_sweep` corrects them for those logs already.
+  ``get_lidar_at_timestamp`` and ``get_all_lidar_timestamps`` go by the time stamp in both, see
+  :ref:`lidar-sweeps-by-time`.
+* **Ego Vehicle:** nuPlan does not state the height of the vehicle's centre above the IMU frame's origin. Logs converted before py123d 0.9.0 hold 0.45 m; it is 0.56 m, as the road lies 0.33 m below that origin in the Lidar sweeps. Reconvert those logs for the corrected ``center_to_imu_se3``; :func:`~py123d.api.scene.arrow.lidar_sweeps.ego_box` uses the corrected height for them already.
 * **Bounding Boxes:** Due to the auto-labeling process of nuPlan, some bounding boxes may be noisy.
 * **Traffic Lights:** The status of the traffic lights are inferred from the vehicle movements. As such, there may be incorrect labels.
 * **Traffic Light Map Objects:** The ``traffic_lights`` map layer has 3D points with a heading but no lane reference. The controlled lane connectors are found through the traffic-light stop polygons (``stop_polygons.traffic_light_fids`` and ``lane_connectors.traffic_light_stop_line_fids``), which also become the ``stop_zone_ids``. The map has no elevation, so the z-coordinate of a light is its height above ground. The housing size is not provided and uses the 123D default.

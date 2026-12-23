@@ -19,6 +19,7 @@ from py123d.datatypes import (
     EgoStateSE3,
     LidarID,
     LidarMetadata,
+    LidarPointsPosedAt,
     LogMetadata,
     PinholeCameraMetadata,
     PinholeDistortion,
@@ -44,6 +45,7 @@ from py123d.parser.base_dataset_parser import (
     ParsedLidar,
 )
 from py123d.parser.nuplan.nuplan_map_parser import NuplanMapParser
+from py123d.parser.nuplan.nuplan_sensor_io import nuplan_sweep_times
 from py123d.parser.nuplan.utils.nuplan_constants import (
     NUPLAN_BOX_DETECTIONS_SE3_METADATA,
     NUPLAN_DATA_SPLITS,
@@ -51,7 +53,6 @@ from py123d.parser.nuplan.utils.nuplan_constants import (
     NUPLAN_DETECTION_NAME_DICT,
     NUPLAN_EGO_STATE_SE3_METADATA,
     NUPLAN_LIDAR_DICT,
-    NUPLAN_LIDAR_SWEEP_DURATION_US,
     NUPLAN_MAP_LOCATIONS,
     NUPLAN_ROLLING_SHUTTER_S,
     NUPLAN_TRAFFIC_STATUS_DICT,
@@ -502,10 +503,11 @@ class NuplanLogParser(BaseLogParser):
         for row in iter_all_lidar_pc_from_db(str(self._source_log_path)):
             lidar_full_path = self._nuplan_sensor_root / row["filename"]
             if lidar_full_path.exists() and lidar_full_path.is_file():
+                start_timestamp, end_timestamp = nuplan_sweep_times(row["timestamp"])
                 yield ParsedLidar(
                     metadata=modality_metadata,
-                    start_timestamp=Timestamp.from_us(row["timestamp"]),
-                    end_timestamp=Timestamp.from_us(row["timestamp"] + NUPLAN_LIDAR_SWEEP_DURATION_US),
+                    start_timestamp=start_timestamp,
+                    end_timestamp=end_timestamp,
                     dataset_root=self._nuplan_sensor_root,
                     relative_path=row["filename"],
                 )
@@ -573,6 +575,9 @@ def _get_nuplan_lidar_merged_metadata(
                 lidar_name=lidar_type.serialize(),  # NOTE: nuPlan does not have specific names for the Lidars
                 lidar_id=lidar_type,
                 lidar_to_imu_se3=PoseSE3.identity(),  # NOTE: Lidar extrinsic are unknown
+                extrinsic_is_known=False,
+                # a sweep is in the pose at its end (lidar_pc.timestamp), not of its lidar_pc row's ego pose
+                points_posed_at=LidarPointsPosedAt.SWEEP_END,
             )
     return LidarMergedMetadata(metadata)
 
@@ -729,10 +734,11 @@ def _extract_nuplan_lidar_data(
     lidar_full_path: Path = nuplan_sensor_root / nuplan_lidar_pc.filename
 
     if lidar_full_path.exists() and lidar_full_path.is_file():
+        start_timestamp, end_timestamp = nuplan_sweep_times(nuplan_lidar_pc.timestamp)
         parsed_lidar = ParsedLidar(
             metadata=metadata,
-            start_timestamp=Timestamp.from_us(nuplan_lidar_pc.timestamp),
-            end_timestamp=Timestamp.from_us(nuplan_lidar_pc.timestamp + NUPLAN_LIDAR_SWEEP_DURATION_US),
+            start_timestamp=start_timestamp,
+            end_timestamp=end_timestamp,
             dataset_root=nuplan_sensor_root,
             relative_path=nuplan_lidar_pc.filename,
         )

@@ -231,3 +231,124 @@ A 3D oriented bounding box, stored as a flat array of length 10:
    * - height
      - ``BoundingBoxSE3Index.HEIGHT`` (9)
      - Extent along Z (up)
+
+
+.. _lidar-sweeps:
+
+Lidar Sweeps
+------------
+
+A spinning lidar takes 50 to 100 ms for a sweep, and the ego vehicle moves meanwhile. The points of a sweep therefore
+belong to an ego pose at some moment, and that moment differs by dataset.
+
+:meth:`SceneAPI.get_lidar_at_iteration() <py123d.api.SceneAPI.get_lidar_at_iteration>` returns the points **as the log
+stores them**, in the IMU frame. It does not motion compensate them, and the pose that places them in the world is not
+always the ego state of the same iteration. For a single sweep at low speed the difference is small. It matters when
+sweeps are stacked, placed in the world or compared with boxes at speed.
+
+:func:`~py123d.api.scene.arrow.lidar_sweeps.read_lidar_sweep` takes care of both. It returns the points in the IMU frame
+at the end of the sweep, together with the ego pose at that time:
+
+.. code-block:: python
+
+   from py123d.api.scene.arrow.lidar_sweeps import read_lidar_sweep
+
+   sweep = read_lidar_sweep(log_dir, index)  # row `index` of the merged lidar table
+   pose = sweep.imu_to_global_at_end         # [4, 4], IMU-to-global at the end of the sweep
+   world_xyz = sweep.xyz @ pose[:3, :3].T + pose[:3, 3]
+
+The moment is stated in the log, as ``LidarMetadata.points_posed_at``
+(:class:`~py123d.datatypes.LidarPointsPosedAt`). Logs converted before this field existed do not need to be converted
+again: the reader then goes by the name of the dataset.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 22 18 38
+
+   * - Dataset
+     - ``points_posed_at``
+     - Motion compensated
+     - Placing the points with the ego state of the same iteration
+   * - AV2 (sensor)
+     - ``SWEEP_START``
+     - Yes
+     - Right, except for logs converted with ``async_conversion=true``, where the iteration can hold the ego state of
+       another time.
+   * - nuScenes
+     - ``SWEEP_END``
+     - Yes
+     - Right, except for logs converted with ``async_conversion=true`` before the log stated ``points_posed_at``, where
+       the iteration can hold the next sweep.
+   * - nuPlan
+     - ``SWEEP_END``
+     - Yes
+     - Off by up to 5.5 ms of ego motion (about 5 cm at 10 m/s), which ``read_lidar_sweep`` corrects. See also
+       :ref:`nuplan-sweep-times`.
+   * - WOD-Perception
+     - ``SYNC_EGO_STATE``
+     - Yes
+     - Right.
+   * - PandaSet
+     - ``SYNC_EGO_STATE``
+     - Yes
+     - Right.
+   * - ZOD
+     - ``SYNC_EGO_STATE``
+     - Yes, when the points are loaded
+     - Right.
+   * - KITTI-360
+     - ``SYNC_EGO_STATE``
+     - **No**
+     - Right straight ahead. Behind the vehicle the points are off by up to 50 ms of ego motion (about 0.5 m at 10 m/s).
+       The sweeps have no time per point, and ``read_lidar_sweep`` **does not correct this**.
+   * - Physical AI AV, NCore
+     - ``POINT_TIME``
+     - No, but each point has its capture time
+     - Off by up to a whole sweep (100 ms) of ego motion (about 1 m at 10 m/s). ``read_lidar_sweep`` corrects this.
+
+For the other datasets the moment is not stated yet. ``read_lidar_sweep`` raises an error for them rather than guess.
+
+Where the points are in the pose of the ego state on the sweep's sync row (``SYNC_EGO_STATE``), ``read_lidar_sweep``
+reads only sweeps that share a sync row with an ego state, and raises an error for the others. In logs converted with
+the default settings every sweep does; a log converted with ``async_conversion=true`` and a thinned sync table
+(``target_iteration_stride`` or ``target_iteration_duration_s`` in its ``SyncConfig``) holds only every n-th sweep
+there.
+
+A synchronous conversion puts each sweep on the sync row of its own frame's ego state. An asynchronous one builds the
+sync table from time stamps, and gives each such sweep its own ego state only with the sweep's start
+(``lidar.<name>.timestamp_us``) as the reference column and the ego state's direction ``forward``, as the configurations
+of these four datasets set it; under other settings the conversion stops with an error. Logs converted before
+``points_posed_at`` existed may hold sweeps with the ego state of the frame before or after their own, and the reader
+cannot tell.
+
+.. _lidar-sweeps-by-time:
+
+Sweeps by Time
+^^^^^^^^^^^^^^
+
+``SceneAPI.get_lidar_at_timestamp``, ``get_all_lidar_timestamps`` and ``get_modality_between_timestamps`` go by one
+time per sweep: its start (``Lidar.timestamp``). Where the log states ``SWEEP_END`` they go by its end
+(``Lidar.timestamp_end``) instead. That is the time of the sweep's boxes and ego state, and where every sweep is kept
+the next sweep starts about then, so a lookup by start at the time of the boxes would return the sweep after theirs.
+The sync table of a log converted asynchronously pairs such sweeps by their end as well, unless the Lidar is the
+reference modality, whose column the ``SyncConfig`` names.
+
+Logs converted before ``points_posed_at`` existed state nothing, and their sweeps are listed and found by their start
+as before. For nuScenes the start is 50 ms before the sample's time stamp, so a lookup at one time returns different
+sweeps in logs converted before and after the field existed. nuPlan's sweeps are found by their time stamp in both.
+
+.. _nuplan-sweep-times:
+
+nuPlan Sweep Times
+^^^^^^^^^^^^^^^^^^
+
+The time stamp of a nuPlan sweep is its **end**, as in nuScenes. Logs converted before ``points_posed_at`` existed hold
+it as the start of the sweep (``Lidar.timestamp``), and an end 50 ms after it. ``read_lidar_sweep`` corrects the times
+of these logs, so they do not need to be converted again. ``SceneAPI.get_lidar_at_iteration`` returns the times as the
+log stores them, and ``SceneAPI.get_lidar_at_timestamp`` finds a sweep by its time stamp in both (see
+:ref:`lidar-sweeps-by-time`).
+
+Measured on converted logs, nuPlan's sweeps and images also lie later than its ego poses say: the orientation of the
+lidar by 20 ms, its position by 40 to 55 ms. The likely cause is that the ego poses are stamped late. 123D **does not
+correct this**. nuPlan's bounding boxes are placed with the same poses as the points, so points and boxes agree; both
+are off against the map by a few tens of centimetres at 10 m/s.

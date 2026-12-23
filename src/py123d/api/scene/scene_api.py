@@ -805,12 +805,14 @@ class SceneAPI(abc.ABC):
         return lidar_metadatas
 
     def get_all_lidar_timestamps(self, lidar_id: Union[str, LidarID], include_history: bool = False) -> List[Timestamp]:
-        """Returns all lidar start timestamps within the current scene.
+        """Returns the timestamps of all Lidar sweeps within the current scene, as :meth:`get_lidar_at_timestamp`
+        finds them: the start of each sweep, or its end where the log states that the points of a sweep are in the
+        pose at its end (:attr:`~py123d.datatypes.LidarPointsPosedAt.SWEEP_END`).
 
         :param lidar_id: The :type:`~py123d.datatypes.sensors.LidarID` of the Lidar, or its lowercase name
             (e.g. ``"lidar_top"``).
         :param include_history: If True, include history iterations before the scene start.
-        :return: All lidar start timestamps in the scene, ordered by time.
+        :return: The start or the end of every sweep in the scene, ordered by time.
         """
         lidar_id = LidarID.from_arbitrary(lidar_id)
         return self.get_all_modality_timestamps(
@@ -845,6 +847,10 @@ class SceneAPI(abc.ABC):
     ) -> Optional[Lidar]:
         """Returns the :class:`~py123d.datatypes.Lidar` of a given :class:`~py123d.datatypes.LidarID`\
             at a given timestamp, if available.
+
+        A sweep is found by its start (:attr:`~py123d.datatypes.Lidar.timestamp`). Where the log states that the
+        points of a sweep are in the pose at its end (:attr:`~py123d.datatypes.LidarPointsPosedAt.SWEEP_END`), it is
+        found by its end (:attr:`~py123d.datatypes.Lidar.timestamp_end`), the time of its boxes and its ego state.
 
         :param timestamp: The timestamp to get the Lidar for, as a Timestamp object or integer microseconds.
         :param lidar_id: The :type:`~py123d.datatypes.sensors.LidarID` of the Lidar, or its lowercase name

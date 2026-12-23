@@ -330,6 +330,10 @@ Dataset Issues
 ~~~~~~~~~~~~~~
 
 * **Map:** The HD-Maps are only available in 2D.
+* **Lidar:** In logs converted from py123d 0.9.0 on, ``get_lidar_at_timestamp``, ``get_all_lidar_timestamps`` and
+  ``get_modality_between_timestamps`` go by the end of a sweep, the time stamp of its sample, as the log states that
+  the points are in the pose at that time. In logs converted before, they go by its start, 50 ms earlier. See
+  :ref:`lidar-sweeps-by-time`.
 * ...
 
 

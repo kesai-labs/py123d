@@ -3,8 +3,9 @@ from typing import Dict, Tuple
 
 import numpy as np
 
+from py123d.datatypes import Timestamp
 from py123d.datatypes.sensors import LidarFeature
-from py123d.parser.nuplan.utils.nuplan_constants import NUPLAN_LIDAR_DICT
+from py123d.parser.nuplan.utils.nuplan_constants import NUPLAN_LIDAR_DICT, NUPLAN_LIDAR_SWEEP_DURATION_US
 
 # PCD type mapping: (size, type_char) -> numpy dtype
 _PCD_TYPE_MAP = {
@@ -111,3 +112,19 @@ def load_nuplan_point_cloud_data_from_path(pcd_path: Path) -> Tuple[np.ndarray, 
     }
 
     return point_cloud_3d, point_cloud_features
+
+
+def nuplan_sweep_times(timestamp_us: int) -> Tuple[Timestamp, Timestamp]:
+    """Start and end of the sweep with the time stamp ``lidar_pc.timestamp``, which is its end, as in nuScenes.
+
+    nuPlan does not document this. Measured on moving cars seen by the top Lidar and by each of the 8 cameras (49 logs,
+    14 Dec 2026): the Lidar turns clockwise from the front left (48 ms before the moment whose ego pose the points are
+    in) over the front (40 ms) and the back (20 ms) to the left (8 ms), one turn of 50 ms that ends at that moment.
+
+    :param timestamp_us: The sweep's ``lidar_pc.timestamp`` in microseconds.
+    :return: The start and the end of the sweep.
+    """
+    return (
+        Timestamp.from_us(timestamp_us - NUPLAN_LIDAR_SWEEP_DURATION_US),
+        Timestamp.from_us(timestamp_us),
+    )
