@@ -26,7 +26,7 @@ config:
   lidars: null              # lidar ids ([lidar_top, ...]); null: all lidars of the log; []: none
   image_scale: 0.5          # images and intrinsics are scaled by this (0.5: 3840x2160 -> 1920x1080)
   jpeg_quality: 93
-  max_range_m: 250.0        # lidar returns beyond this are dropped
+  max_range_m: 250.0        # lidar returns beyond this are dropped, and traffic lights farther from the drive
   rolling_shutter_us: 0     # readout duration of the cameras in microseconds; 0: global shutter
   # start or end: the instant of the readout that the log's camera time stamps mark (logs of the NCore parser: end)
   camera_timestamp_at: start
@@ -57,5 +57,6 @@ config:
     traffic_officer: pedestrian
   parked_two_wheeler_m: 1.0        # two-wheelers that never move farther than this are left out; null: keep them
   parked_two_wheeler_min_s: 1.0    # ... if their boxes span at least this many seconds; one seen for less is kept
-  traffic_light_class: traffic_light  # class of the boxes the map's traffic lights are exported as; null: no light
+  # class of the boxes that the map's traffic lights within max_range_m of the drive are exported as; null: no light
+  traffic_light_class: traffic_light
   color_correction: null    # optional .json with a color correction per camera; null: images as stored
