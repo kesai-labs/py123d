@@ -17,7 +17,7 @@ from py123d.api.scene.arrow.modalities.arrow_custom_modality import ArrowCustomM
 from py123d.api.scene.arrow.modalities.arrow_ego_state_se3 import ArrowEgoStateSE3Writer
 from py123d.api.scene.arrow.modalities.arrow_gnss import ArrowGnssWriter
 from py123d.api.scene.arrow.modalities.arrow_imu import ArrowImuWriter
-from py123d.api.scene.arrow.modalities.arrow_lidar import ArrowLidarWriter
+from py123d.api.scene.arrow.modalities.arrow_lidar import ArrowLidarWriter, lidar_timestamp_column
 from py123d.api.scene.arrow.modalities.arrow_magnetometer import ArrowMagnetometerWriter
 from py123d.api.scene.arrow.modalities.arrow_radar import ArrowRadarWriter
 from py123d.api.scene.arrow.modalities.arrow_traffic_light_detections import ArrowTrafficLightDetectionsWriter
@@ -97,12 +97,6 @@ def _lidar_points_posed_at(modality_key: str, schema: pa.Schema) -> List[Optiona
     metadata = get_metadata_from_arrow_schema(schema, resolve_metadata_class(modality_key))
     lidars = list(metadata.values()) if isinstance(metadata, LidarMergedMetadata) else [metadata]
     return [lidar.points_posed_at for lidar in lidars]
-
-
-def _is_lidar_posed_at_sweep_end(modality_key: str, schema: pa.Schema) -> bool:
-    """Whether the table holds sweeps whose points are all in the ego pose at the sweep's end, by its metadata."""
-    facts = _lidar_points_posed_at(modality_key, schema)
-    return len(facts) > 0 and all(fact is LidarPointsPosedAt.SWEEP_END for fact in facts)
 
 
 def _get_uuid_arrow_type() -> pa.DataType:
@@ -748,8 +742,10 @@ class ArrowLogWriter(BaseLogWriter):
             ts_col_name: Optional[str] = None
             if modality_key == ref_modality_key:
                 ts_col_name = f"{modality_key}.{ref_timestamp_field}"
-            elif _is_lidar_posed_at_sweep_end(modality_key, table.schema):
-                ts_col_name = f"{modality_key}.end_timestamp_us"
+            elif get_modality_type_from_key(modality_key) is ModalityType.LIDAR:
+                # The column the reader finds the sweeps by, so that sync rows and lookups by time agree.
+                lidar_metadata = get_metadata_from_arrow_schema(table.schema, resolve_metadata_class(modality_key))
+                ts_col_name = lidar_timestamp_column(lidar_metadata)
             else:
                 for col_name in table.column_names:
                     if col_name.endswith(".timestamp_us"):

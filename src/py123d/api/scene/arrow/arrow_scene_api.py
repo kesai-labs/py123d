@@ -270,8 +270,12 @@ class ArrowSceneAPI(SceneAPI):
         if modality_table is None:
             return []
 
-        # Find the timestamp column: prefer "{key}.timestamp_us", fall back to first "*timestamp_us" column.
-        ts_col_name = f"{_modality_key}.timestamp_us"
+        # Find the timestamp column: the one the modality is found by time with ("{key}.timestamp_us", or the end of
+        # a Lidar sweep posed at its end), falling back to the first "*timestamp_us" column.
+        ts_col_name: Optional[str] = f"{_modality_key}.timestamp_us"
+        modality_metadata = self.get_modality_metadata(_modality_type, modality_id)
+        if modality_metadata is not None:
+            ts_col_name = MODALITY_READERS[_modality_type].timestamp_column(modality_metadata)
         if ts_col_name not in modality_table.column_names:
             ts_col_name = next((c for c in modality_table.column_names if c.endswith("timestamp_us")), None)
         if ts_col_name is None:
@@ -374,11 +378,11 @@ class ArrowSceneAPI(SceneAPI):
         if modality_table is not None and modality_metadata is not None:
             start_side, end_side = _SEARCHSORTED_SIDES[inclusive]
 
-            ts_array, _ = get_timestamp_array(modality_table, f"{_modality_key}.timestamp_us")
+            reader = MODALITY_READERS[_modality_type]
+            ts_array, _ = get_timestamp_array(modality_table, reader.timestamp_column(modality_metadata))
             lo = int(np.searchsorted(ts_array, start_us, side=start_side))
             hi = int(np.searchsorted(ts_array, end_us, side=end_side))
 
-            reader = MODALITY_READERS[_modality_type]
             for index in range(lo, hi):
                 modality = reader.read_at_index(
                     index=index,

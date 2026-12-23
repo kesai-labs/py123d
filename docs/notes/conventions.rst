@@ -321,6 +321,22 @@ of these four datasets set it; under other settings the conversion stops with an
 ``points_posed_at`` existed may hold sweeps with the ego state of the frame before or after their own, and the reader
 cannot tell.
 
+.. _lidar-sweeps-by-time:
+
+Sweeps by Time
+^^^^^^^^^^^^^^
+
+``SceneAPI.get_lidar_at_timestamp``, ``get_all_lidar_timestamps`` and ``get_modality_between_timestamps`` go by one
+time per sweep: its start (``Lidar.timestamp``). Where the log states ``SWEEP_END`` they go by its end
+(``Lidar.timestamp_end``) instead. That is the time of the sweep's boxes and ego state, and where every sweep is kept
+the next sweep starts about then, so a lookup by start at the time of the boxes would return the sweep after theirs.
+The sync table of a log converted asynchronously pairs such sweeps by their end as well, unless the Lidar is the
+reference modality, whose column the ``SyncConfig`` names.
+
+Logs converted before ``points_posed_at`` existed state nothing, and their sweeps are listed and found by their start
+as before. For nuScenes the start is 50 ms before the sample's time stamp, so a lookup at one time returns different
+sweeps in logs converted before and after the field existed. nuPlan's sweeps are found by their time stamp in both.
+
 .. _nuplan-sweep-times:
 
 nuPlan Sweep Times
@@ -329,7 +345,8 @@ nuPlan Sweep Times
 The time stamp of a nuPlan sweep is its **end**, as in nuScenes. Logs converted before ``points_posed_at`` existed hold
 it as the start of the sweep (``Lidar.timestamp``), and an end 50 ms after it. ``read_lidar_sweep`` corrects the times
 of these logs, so they do not need to be converted again. ``SceneAPI.get_lidar_at_iteration`` returns the times as the
-log stores them.
+log stores them, and ``SceneAPI.get_lidar_at_timestamp`` finds a sweep by its time stamp in both (see
+:ref:`lidar-sweeps-by-time`).
 
 Measured on converted logs, nuPlan's sweeps and images also lie later than its ego poses say: the orientation of the
 lidar by 20 ms, its position by 40 to 55 ms. The likely cause is that the ego poses are stamped late. 123D **does not

@@ -349,6 +349,12 @@ Dataset Issues
 
 * **Map:** The HD-Maps are only available in 2D.
 * **Camera & Lidar:** There are synchronization issues between the sensors and the ego vehicle state. See :ref:`nuplan-sweep-times` for the Lidar.
+* **Lidar:** The time stamp of a sweep is its end. Logs converted before py123d 0.9.0 hold it as the start of the sweep
+  (``Lidar.timestamp``) and an end 50 ms after it; later logs hold it as ``Lidar.timestamp_end``, with the start 50 ms
+  before it. Reconvert the older logs for the corrected times;
+  :func:`~py123d.api.scene.arrow.lidar_sweeps.read_lidar_sweep` corrects them for those logs already.
+  ``get_lidar_at_timestamp`` and ``get_all_lidar_timestamps`` go by the time stamp in both, see
+  :ref:`lidar-sweeps-by-time`.
 * **Ego Vehicle:** nuPlan does not state the height of the vehicle's centre above the IMU frame's origin. Logs converted before py123d 0.9.0 hold 0.45 m; it is 0.56 m, as the road lies 0.33 m below that origin in the Lidar sweeps. Reconvert those logs for the corrected ``center_to_imu_se3``; :func:`~py123d.api.scene.arrow.lidar_sweeps.ego_box` uses the corrected height for them already.
 * **Bounding Boxes:** Due to the auto-labeling process of nuPlan, some bounding boxes may be noisy.
 * **Traffic Lights:** The status of the traffic lights are inferred from the vehicle movements. As such, there may be incorrect labels.

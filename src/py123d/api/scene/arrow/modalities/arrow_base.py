@@ -207,6 +207,15 @@ class ArrowBaseModalityReader(ABC):
         :return: The column value, or None if the column is not present.
         """
 
+    @staticmethod
+    def timestamp_column(metadata: BaseModalityMetadata) -> str:
+        """Returns the column of the modality table whose times its rows are listed and found by.
+
+        :param metadata: The modality metadata.
+        :return: The column name, ``<modality_key>.timestamp_us`` unless a reader overrides it.
+        """
+        return f"{metadata.modality_key}.timestamp_us"
+
     @classmethod
     def read_at_timestamp(
         cls,
@@ -230,8 +239,7 @@ class ArrowBaseModalityReader(ABC):
         :param kwargs: Additional keyword arguments forwarded to :meth:`read_at_index`.
         :return: The deserialized modality, or None if no matching timestamp is found.
         """
-        ts_column = f"{metadata.modality_key}.timestamp_us"
-        ts_array, is_sorted = get_timestamp_array(table, ts_column)
+        ts_array, is_sorted = get_timestamp_array(table, cls.timestamp_column(metadata))
         index = find_timestamp_index(ts_array, timestamp.time_us, criteria, is_sorted)
 
         modality: Optional[BaseModality] = None

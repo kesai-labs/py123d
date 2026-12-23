@@ -29,7 +29,14 @@ from py123d.common.io.lidar.point_cloud_codec_registry import (
 )
 from py123d.datatypes.metadata.log_metadata import LogMetadata
 from py123d.datatypes.modalities.base_modality import BaseModality, BaseModalityMetadata
-from py123d.datatypes.sensors.lidar import Lidar, LidarFeature, LidarID, LidarMergedMetadata, LidarMetadata
+from py123d.datatypes.sensors.lidar import (
+    Lidar,
+    LidarFeature,
+    LidarID,
+    LidarMergedMetadata,
+    LidarMetadata,
+    LidarPointsPosedAt,
+)
 from py123d.datatypes.time.timestamp import Timestamp
 from py123d.parser.base_dataset_parser import ParsedLidar
 
@@ -226,12 +233,36 @@ class ArrowLidarWriter(ArrowBaseModalityWriter):
 # ------------------------------------------------------------------------------------------------------------------
 
 
+def lidar_timestamp_column(metadata: Union[LidarMetadata, LidarMergedMetadata]) -> str:
+    """Returns the column of a Lidar table that holds the time its sweeps are paired with other modalities by: on
+    the sync rows of a log converted asynchronously, and when sweeps are listed or found by time.
+
+    That is the end of the sweep where the points of every Lidar of the table are in the pose at the end of their
+    sweep (:attr:`~py123d.datatypes.LidarPointsPosedAt.SWEEP_END`), as the boxes and the ego state of such a sweep
+    carry that time and the next sweep starts about then. Otherwise it is the start of the sweep.
+
+    :param metadata: The metadata of the Lidar table.
+    :return: The column name, ``<modality_key>.end_timestamp_us`` or ``<modality_key>.timestamp_us``.
+    """
+    lidars = list(metadata.values()) if isinstance(metadata, LidarMergedMetadata) else [metadata]
+    posed_at_sweep_end = len(lidars) > 0 and all(
+        lidar.points_posed_at is LidarPointsPosedAt.SWEEP_END for lidar in lidars
+    )
+    return f"{metadata.modality_key}.{'end_timestamp_us' if posed_at_sweep_end else 'timestamp_us'}"
+
+
 class ArrowLidarReader(ArrowBaseModalityReader):
     """Stateless reader for lidar data from Arrow tables.
 
     Always reads from the merged lidar table. An optional ``lidar_id`` kwarg controls
     whether to return the full merged cloud or filter to an individual sensor.
     """
+
+    @staticmethod
+    def timestamp_column(metadata: BaseModalityMetadata) -> str:
+        """Inherited, see superclass."""
+        assert isinstance(metadata, (LidarMetadata, LidarMergedMetadata))
+        return lidar_timestamp_column(metadata)
 
     @staticmethod
     def read_at_index(
