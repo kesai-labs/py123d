@@ -170,6 +170,20 @@ class TestArrayMixinNumpyProtocol:
         assert result.dtype == np.float32
         npt.assert_array_almost_equal(result, [1.0, 2.0, 3.0])
 
+    def test_np_array_returns_copy(self):
+        """Test that np.array(mixin) returns a copy, so modifying it does not affect the original."""
+        vec = ConcreteVector(np.array([1.0, 2.0, 3.0]))
+        result = np.array(vec)
+        assert not np.shares_memory(result, vec.array)
+        result[0] = 99.0
+        assert vec.array[0] == 1.0
+
+    def test_np_asarray_shares_memory(self):
+        """Test that np.asarray(mixin) does not copy."""
+        vec = ConcreteVector(np.array([1.0, 2.0, 3.0]))
+        result = np.asarray(vec)
+        assert np.shares_memory(result, vec.array)
+
 
 class TestArrayMixinRepr:
     """Tests for ArrayMixin string representation."""

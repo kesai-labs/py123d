@@ -51,7 +51,10 @@ class ArrayMixin:
 
     def __array__(self, dtype: npt.DTypeLike = None, copy: bool = False) -> npt.NDArray:  # noqa: PLW3201
         array = self.array
-        return array if dtype is None else array.astype(dtype=dtype, copy=copy)
+        if dtype is None:
+            # NOTE: NumPy >= 2 passes copy=True for np.array(obj) and expects a new array back.
+            return array.copy() if copy else array
+        return array.astype(dtype=dtype, copy=copy)
 
     def __len__(self) -> int:
         """Return the length of the array."""
