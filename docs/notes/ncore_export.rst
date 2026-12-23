@@ -77,6 +77,10 @@ What is written
        Two-wheelers whose boxes span at least ``parked_two_wheeler_min_s`` and that never move more than
        ``parked_two_wheeler_m`` in the window are left out, as NuRec treats every two-wheeler as moving; one seen for
        less is exported.
+       If the map of the log has traffic lights, the housing of each is a box too, of class ``traffic_light_class``
+       and track ``traffic_light_<object id>``, at the first and the last time stamp of the sequence, so that its
+       track stays in place; a NuRec layer takes these boxes if its ``tracks.label_classes`` lists that class.
+       ``config.traffic_light_class=null`` exports no light.
 
 Label logs
 ----------

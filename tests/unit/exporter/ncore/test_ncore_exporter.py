@@ -38,6 +38,7 @@ from py123d.datatypes.detections.box_detections import (  # noqa: E402
     BoxDetectionsSE3,
 )
 from py123d.datatypes.detections.box_detections_metadata import BoxDetectionsSE3Metadata  # noqa: E402
+from py123d.datatypes.map_objects.map_objects import TrafficLight  # noqa: E402
 from py123d.datatypes.sensors.base_camera import Camera, CameraID  # noqa: E402
 from py123d.datatypes.sensors.ftheta_camera import FThetaCameraMetadata, FThetaIntrinsics  # noqa: E402
 from py123d.datatypes.sensors.lidar import (  # noqa: E402
@@ -62,6 +63,7 @@ from py123d.exporter.ncore.ncore_exporter import (  # noqa: E402
     nurec_class_name,
     rig_to_imu,
     scaled_ftheta_parameters,
+    traffic_light_observations,
     uncompensate,
 )
 from py123d.geometry import BoundingBoxSE3, PoseSE3, PoseSE3Index  # noqa: E402
@@ -192,6 +194,34 @@ class TestCuboidObservation:
             "t", NuPlanBoxDetectionLabel.TRAFFIC_CONE, box, 0, np.eye(4), NCoreExportConfig()
         )
         assert observation.class_id == "traffic_cone"
+
+
+class TestTrafficLightObservations:
+    """The traffic lights of the map as boxes that stay in place over the window."""
+
+    def test_a_light_is_a_box_at_both_ends_of_the_window(self):
+        world_to_global = _pose(np.pi / 2, 0.0, 0.0, [100.0, 50.0, 2.0])  # the world's x axis points along global y
+        pose = PoseSE3(100.0, 60.0, 7.0, np.cos(np.pi / 4), 0.0, 0.0, np.sin(np.pi / 4))  # facing along global y
+        light = TrafficLight.from_pose(18, pose, length=0.3, width=0.4, height=0.8)
+        observations = traffic_light_observations(
+            [light], (1_000, 31_000), np.linalg.inv(world_to_global), NCoreExportConfig()
+        )
+        assert [(o.track_id, o.class_id, o.timestamp_us) for o in observations] == [
+            ("traffic_light_18", "traffic_light", 1_000),
+            ("traffic_light_18", "traffic_light", 31_000),
+        ]
+        for observation in observations:
+            assert observation.bbox3.centroid == pytest.approx((10.0, 0.0, 5.0))
+            assert observation.bbox3.rot == pytest.approx((0.0, 0.0, 0.0), abs=1e-9)
+            assert observation.bbox3.dim == pytest.approx((0.3, 0.4, 0.8))
+            assert observation.source == LabelSource.AUTOLABEL and observation.reference_frame_id == "world"
+
+    def test_the_class_name_of_the_lights_is_an_option_and_none_exports_no_light(self):
+        light = TrafficLight.from_pose(3, PoseSE3(0.0, 0.0, 5.0, 1.0, 0.0, 0.0, 0.0))
+        named = traffic_light_observations([light], (0, 10), np.eye(4), NCoreExportConfig(traffic_light_class="lamp"))
+        assert {o.class_id for o in named} == {"lamp"}
+        none = NCoreExportConfig(traffic_light_class=None)
+        assert traffic_light_observations([light], (0, 10), np.eye(4), none) == []
 
 
 class TestNuRecClassName:
