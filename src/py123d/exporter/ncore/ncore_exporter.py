@@ -39,8 +39,9 @@ Conventions of the exported sequence:
   their lower-case name.
   Two-wheelers seen for at least ``parked_two_wheeler_min_s`` that never move more than ``parked_two_wheeler_m`` in
   the window are left out: NuRec treats every two-wheeler as moving, a parked one belongs to the background.
-  The traffic lights of the log's map are boxes too: the housing of each light, of class ``traffic_light_class``, at
-  the first and the last time stamp of the sequence.
+  The traffic lights of the log's map are boxes too, whether the log has boxes or not: the housing of each light
+  within ``max_range_m`` of the drive, of class ``traffic_light_class``, at the first and the last time stamp of the
+  sequence. A map without elevation has no height for its lights, so they are left out with a warning.
 """
 
 from __future__ import annotations
@@ -55,6 +56,7 @@ import cv2
 import numpy as np
 import numpy.typing as npt
 import pyarrow as pa
+from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation, Slerp
 
 from py123d.api.scene.arrow.arrow_scene_api import ArrowSceneAPI
@@ -149,6 +151,8 @@ class NCoreExportConfig:
     image_scale: float = 0.5
     jpeg_quality: int = 93
     max_range_m: float = 250.0
+    """Lidar returns beyond this range are dropped, and so are the traffic lights of the map that are farther than
+    this from every rig position of the sequence."""
 
     rolling_shutter_us: int = 0
     """Readout duration of the cameras in microseconds, which 123D does not store; 0 for a global shutter."""
@@ -189,7 +193,8 @@ class NCoreExportConfig:
 
     traffic_light_class: Optional[str] = "traffic_light"
     """Class name of the boxes the traffic lights of the log's map are exported as, one track per light that stays in
-    place over the window; ``None`` exports no light."""
+    place over the window; ``None`` exports no light. Only the lights within ``max_range_m`` of the drive are
+    exported, and none of a map without elevation."""
 
 
 def level_world(first_rig_to_global: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
@@ -319,6 +324,43 @@ def cuboid_observation(
     """
     class_id = nurec_class_name(label, config.cuboid_class_names)
     return _observation(track_token, class_id, box_global, timestamp_us, global_to_world, config)
+
+
+def lights_near_drive(
+    traffic_lights: Iterable[TrafficLight], rig_xy: npt.NDArray[np.float64], max_distance_m: float
+) -> List[TrafficLight]:
+    """The traffic lights near a drive: a map may cover a whole city, a sequence needs the lights along its drive.
+
+    :param traffic_lights: The traffic lights, with their housing boxes in the global frame.
+    :param rig_xy: The rig positions of the sequence in the global frame, shape (N, 2).
+    :param max_distance_m: A light farther than this from every rig position is left out (in the ground plane).
+    :return: The lights near the drive, in their order.
+    """
+    lights = list(traffic_lights)
+    if not lights:
+        return []
+    centres_xy = np.array([np.asarray(light.bounding_box_se3.array, dtype=np.float64)[:2] for light in lights])
+    distance_m, _ = cKDTree(rig_xy).query(centres_xy)
+    return [light for light, distance in zip(lights, distance_m) if distance <= max_distance_m]
+
+
+def _traffic_lights(
+    scene: ArrowSceneAPI, rig_xy: npt.NDArray[np.float64], config: NCoreExportConfig
+) -> List[TrafficLight]:
+    """The traffic lights of the scene's map that are exported as boxes: those within ``max_range_m`` of the drive.
+    None if ``traffic_light_class`` is ``None`` or the scene has no map, and none of a map without elevation: the
+    height of its lights is not a height in the global frame."""
+    map_api = scene.get_map_api() if config.traffic_light_class is not None else None
+    if map_api is None or MapLayer.TRAFFIC_LIGHT not in map_api.get_available_map_layers():
+        return []
+    lights = lights_near_drive(map_api.get_all_map_objects_in_layer(MapLayer.TRAFFIC_LIGHT), rig_xy, config.max_range_m)
+    if lights and not map_api.map_metadata.map_has_z:
+        logger.warning(
+            f"cuboids: the map has no elevation, so the {len(lights)} traffic lights near the drive have no height "
+            f"in the world and are not exported"
+        )
+        return []
+    return lights
 
 
 def traffic_light_observations(
@@ -806,9 +848,7 @@ def export_log_to_ncore(log_dir: Path, output_dir: Path, config: NCoreExportConf
         group_name=groups.cuboid_track_observations_component_group,
     )
     default_cuboids.store_observations([])
-    map_api = scene.get_map_api()
-    has_lights = map_api is not None and MapLayer.TRAFFIC_LIGHT in map_api.get_available_map_layers()
-    lights = list(map_api.get_all_map_objects_in_layer(MapLayer.TRAFFIC_LIGHT)) if has_lights else []
+    lights = _traffic_lights(scene, rig_to_global[:, :2, 3], config)
     light_observations = traffic_light_observations(lights, (t_start, t_end), global_to_world, config)
     if light_observations:
         logger.info(f"cuboids: {len(lights)} traffic lights of the map as boxes of class {config.traffic_light_class}")
