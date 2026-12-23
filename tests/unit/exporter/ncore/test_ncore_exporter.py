@@ -1,6 +1,7 @@
 """Tests of the 123D -> NCore exporter: its geometry and label conversion, which boxes it writes, its options, and
 synthetic logs exported and read back with NCore's own readers."""
 
+import logging
 from dataclasses import fields
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -15,6 +16,7 @@ import hydra  # noqa: E402
 from hydra import compose, initialize_config_module  # noqa: E402
 from ncore.data import LabelSource  # noqa: E402
 from ncore.data.v4 import (  # noqa: E402
+    CameraSensorComponent,
     CuboidsComponent,
     LidarSensorComponent,
     PosesComponent,
@@ -26,6 +28,7 @@ from scipy.spatial.transform import Rotation  # noqa: E402
 import py123d.script  # noqa: E402
 from py123d.api.scene.arrow.arrow_scene_api import ArrowSceneAPI  # noqa: E402
 from py123d.api.scene.arrow.modalities.arrow_box_detections_se3 import ArrowBoxDetectionsSE3Writer  # noqa: E402
+from py123d.api.scene.arrow.modalities.arrow_camera import ArrowCameraWriter  # noqa: E402
 from py123d.api.scene.arrow.modalities.arrow_lidar import ArrowLidarWriter  # noqa: E402
 from py123d.api.utils.arrow_metadata_utils import add_metadata_to_arrow_schema  # noqa: E402
 from py123d.datatypes import Timestamp  # noqa: E402
@@ -35,7 +38,7 @@ from py123d.datatypes.detections.box_detections import (  # noqa: E402
     BoxDetectionsSE3,
 )
 from py123d.datatypes.detections.box_detections_metadata import BoxDetectionsSE3Metadata  # noqa: E402
-from py123d.datatypes.sensors.base_camera import CameraID  # noqa: E402
+from py123d.datatypes.sensors.base_camera import Camera, CameraID  # noqa: E402
 from py123d.datatypes.sensors.ftheta_camera import FThetaCameraMetadata, FThetaIntrinsics  # noqa: E402
 from py123d.datatypes.sensors.lidar import (  # noqa: E402
     Lidar,
@@ -51,6 +54,7 @@ from py123d.exporter.ncore.ncore_exporter import (  # noqa: E402
     NCoreExportConfig,
     PoseInterpolator,
     _cuboid_observations,
+    camera_frame_interval,
     cuboid_observation,
     export_log_to_ncore,
     level_world,
@@ -145,6 +149,20 @@ class TestScaledFThetaParameters:
         assert parameters.resolution.tolist() == [3840, 2160] and parameters.principal_point == pytest.approx(
             [1919.5, 1079.5]
         )
+
+
+class TestCameraFrameInterval:
+    """The readout interval of a camera frame from its one time stamp."""
+
+    def test_a_stamp_at_the_start_of_the_readout(self):
+        assert camera_frame_interval(1_000_000, 33_000, "start") == (1_000_000, 1_033_000)
+
+    def test_a_stamp_at_the_end_of_the_readout(self):
+        assert camera_frame_interval(1_000_000, 33_000, "end") == (967_000, 1_000_000)
+
+    @pytest.mark.parametrize("timestamp_at", ["start", "end"])
+    def test_a_global_shutter_spans_its_stamp_only(self, timestamp_at: str):
+        assert camera_frame_interval(1_000_000, 0, timestamp_at) == (1_000_000, 1_000_000)
 
 
 class TestCuboidObservation:
@@ -390,9 +408,9 @@ STATIC_POINTS = np.random.default_rng(7).uniform([-30.0, -30.0, -2.0], [30.0, 30
 STATIC_POINTS = STATIC_POINTS[np.linalg.norm(STATIC_POINTS[:, :2], axis=1) > 8.0] + [100.0, 50.0, 3.0]
 
 
-def _write_ego(log_dir: Path) -> None:
+def _write_ego(log_dir: Path, ego_ts: np.ndarray) -> None:
     key = EGO_METADATA.modality_key
-    poses = [PoseSE3.from_transformation_matrix(pose).tolist() for pose in _imu_to_global(EGO_TS)]
+    poses = [PoseSE3.from_transformation_matrix(pose).tolist() for pose in _imu_to_global(ego_ts)]
     schema = pa.schema(
         [
             (f"{key}.timestamp_us", pa.int64()),
@@ -402,9 +420,9 @@ def _write_ego(log_dir: Path) -> None:
     )
     table = pa.table(
         {
-            f"{key}.timestamp_us": EGO_TS.tolist(),
+            f"{key}.timestamp_us": ego_ts.tolist(),
             f"{key}.imu_se3": poses,
-            f"{key}.dynamic_state_se3": [[0.0] * len(DynamicStateSE3Index)] * NUM_EGO,
+            f"{key}.dynamic_state_se3": [[0.0] * len(DynamicStateSE3Index)] * len(ego_ts),
         },
         schema=add_metadata_to_arrow_schema(schema, EGO_METADATA),
     )
@@ -446,7 +464,10 @@ def _write_lidars(log_dir: Path, merged: bool, compensated: Optional[str], with_
             lidar_codec="ipc",
         )
         for start in starts:
-            reference = {None: None, "start": start, "end": start + SWEEP_US}[compensated]
+            # "ego_state": the ego state of the sweep's sync row, which is the one after the sweep's start
+            reference = {None: None, "start": start, "end": start + SWEEP_US, "ego_state": start + EGO_STEP_US}[
+                compensated
+            ]
             parts = [_sweep(start, lidar_id, reference, with_times) for lidar_id in lidar_ids]
             features = {
                 name: np.concatenate([p.point_cloud_features[name] for p in parts])
@@ -474,15 +495,49 @@ def _write_boxes(log_dir: Path) -> None:
     writer.close()
 
 
-def _make_log(tmp_path: Path, merged: bool = True, compensated: Optional[str] = None, with_times: bool = True) -> Path:
+CAMERA_WIDTH, CAMERA_HEIGHT = 64, 48
+
+
+def _write_camera(log_dir: Path) -> None:
+    """An F-theta camera with one frame at the time stamp of every ego state."""
+    metadata = _camera(CAMERA_WIDTH, CAMERA_HEIGHT)
+    writer = ArrowCameraWriter(log_dir, metadata, camera_codec="jpeg_binary")
+    for timestamp_us in EGO_TS:
+        writer.write_modality(
+            Camera(
+                metadata=metadata,
+                image=np.full((CAMERA_HEIGHT, CAMERA_WIDTH, 3), 128, dtype=np.uint8),
+                camera_to_global_se3=PoseSE3.identity(),
+                timestamp=Timestamp.from_us(int(timestamp_us)),
+            )
+        )
+    writer.close()
+
+
+def _make_log(
+    tmp_path: Path,
+    merged: bool = True,
+    compensated: Optional[str] = None,
+    with_times: bool = True,
+    ego_ts: np.ndarray = EGO_TS,
+    lidars_on_sync_rows: bool = True,
+    camera: bool = False,
+) -> Path:
+    """A log of ego states, lidar sweeps and boxes. Sweep ``i`` starts with ego state ``i`` and is on the sync row of
+    ego state ``i + 1`` (``lidars_on_sync_rows``), 10 ms after its end."""
     log_dir = tmp_path / "logs" / "test-dataset_train" / "log_001"
     log_dir.mkdir(parents=True)
-    _write_ego(log_dir)
-    write_sync_arrow(
-        log_dir, NUM_EGO, EGO_STEP_US, make_log_metadata(), {EGO_METADATA.modality_key: list(range(NUM_EGO))}
-    )
+    _write_ego(log_dir, ego_ts)
+    sync_rows: Dict[str, List[Optional[int]]] = {EGO_METADATA.modality_key: list(range(NUM_EGO))}
+    if lidars_on_sync_rows:
+        lidar_ids = [LidarID.LIDAR_MERGED] if merged else list(LIDARS)
+        for lidar_id in lidar_ids:
+            sync_rows[f"lidar.{lidar_id.serialize()}"] = [None, *range(NUM_EGO - 1)]
+    write_sync_arrow(log_dir, NUM_EGO, EGO_STEP_US, make_log_metadata(), sync_rows)
     _write_lidars(log_dir, merged, compensated, with_times)
     _write_boxes(log_dir)
+    if camera:
+        _write_camera(log_dir)
     return log_dir
 
 
@@ -618,4 +673,112 @@ class TestExportLogToNCore:
         )  # an unknown label class
         with pytest.raises(ValueError, match="box_detections_se3.arrow cannot be read"):
             export_log_to_ncore(log_dir, tmp_path / "out", NCoreExportConfig(cameras=[]))
+        assert not (tmp_path / "out").exists()
+
+    @pytest.mark.parametrize("merged", [True, False])
+    def test_points_compensated_to_the_sync_rows_ego_state_are_moved_back(self, tmp_path: Path, merged: bool):
+        """Points that a parser compensated into the pose of the ego state on the sweep's sync row, in a log that does
+        not keep that time with the sweep (a binary lidar table has no load kwargs)."""
+        log_dir = _make_log(tmp_path, merged=merged, compensated="ego_state")
+        config = NCoreExportConfig(cameras=[], lidar_compensated_to="ego_state")
+        _assert_rays_hit_the_static_points(
+            export_log_to_ncore(log_dir, tmp_path / "out", config), {"lidar_top", "lidar_front"}
+        )
+
+    @pytest.mark.parametrize("wrong", ["start", "end"])
+    def test_the_sync_rows_ego_state_is_neither_the_start_nor_the_end_of_the_sweep(self, tmp_path: Path, wrong: str):
+        """The check above can fail: taken as compensated to the start or end, the points land off the static ones."""
+        log_dir = _make_log(tmp_path, compensated="ego_state")
+        config = NCoreExportConfig(cameras=[], lidar_compensated_to=wrong)
+        with pytest.raises(AssertionError):
+            _assert_rays_hit_the_static_points(
+                export_log_to_ncore(log_dir, tmp_path / "out", config), {"lidar_top", "lidar_front"}
+            )
+
+    def test_a_sweep_off_the_sync_table_has_no_ego_state_to_be_compensated_to(self, tmp_path: Path):
+        log_dir = _make_log(tmp_path, compensated="ego_state", lidars_on_sync_rows=False)
+        config = NCoreExportConfig(cameras=[], lidar_compensated_to="ego_state")
+        with pytest.raises(ValueError, match="sync row"):
+            export_log_to_ncore(log_dir, tmp_path / "out", config)
+        assert not (tmp_path / "out").exists()  # nothing written
+
+    def test_points_taken_as_measured_on_a_guess_are_warned_about(self, tmp_path: Path, caplog):
+        """A log that does not say whether its points are compensated is exported as measured, with a warning that
+        names the option; stating that they are measured exports the same without it."""
+        log_dir = _make_log(tmp_path)
+        with caplog.at_level(logging.WARNING, logger="py123d.exporter.ncore.ncore_exporter"):
+            guessed = export_log_to_ncore(log_dir, tmp_path / "guessed", NCoreExportConfig(cameras=[]))
+        warnings = [record.getMessage() for record in caplog.records if record.levelno == logging.WARNING]
+        assert len(warnings) == 1 and "lidar_compensated_to" in warnings[0] and "lidar.lidar_merged" in warnings[0]
+        _assert_rays_hit_the_static_points(guessed, {"lidar_top", "lidar_front"})
+
+        caplog.clear()
+        config = NCoreExportConfig(cameras=[], lidar_compensated_to="point_time")
+        with caplog.at_level(logging.WARNING, logger="py123d.exporter.ncore.ncore_exporter"):
+            stated = export_log_to_ncore(log_dir, tmp_path / "stated", config)
+        assert [record for record in caplog.records if record.levelno == logging.WARNING] == []
+        _assert_rays_hit_the_static_points(stated, {"lidar_top", "lidar_front"})
+
+    def test_an_unknown_compensation_time_is_an_error(self, tmp_path: Path):
+        log_dir = _make_log(tmp_path)
+        config = NCoreExportConfig(cameras=[], lidar_compensated_to="middle")
+        with pytest.raises(ValueError, match="lidar_compensated_to"):
+            export_log_to_ncore(log_dir, tmp_path / "out", config)
+        assert not (tmp_path / "out").exists()
+
+    @pytest.mark.parametrize(
+        "window, num_ego_states",
+        [({"start_s": 5.0}, 0), ({"start_s": 0.25, "duration_s": 0.1}, 1), ({"duration_s": 0.05}, 1)],
+        ids=["after the log", "one ego state inside", "shorter than an ego step"],
+    )
+    def test_a_window_with_fewer_than_two_ego_states_is_an_error(self, tmp_path: Path, window: dict, num_ego_states):
+        log_dir = _make_log(tmp_path)
+        with pytest.raises(
+            ValueError, match=f"start_s=.*duration_s=.*holds {num_ego_states} of the log's {NUM_EGO} ego states"
+        ):
+            export_log_to_ncore(log_dir, tmp_path / "out", NCoreExportConfig(cameras=[], **window))
+        assert not (tmp_path / "out").exists()  # nothing written
+
+    def test_of_ego_states_with_the_same_time_stamp_the_first_is_exported(self, tmp_path: Path):
+        ego_ts = np.sort(np.append(EGO_TS, EGO_TS[[4, 4, 7]]))
+        log_dir = _make_log(tmp_path, ego_ts=ego_ts)
+        sequence_json = export_log_to_ncore(log_dir, tmp_path / "out", NCoreExportConfig(cameras=[]))
+        reader = _read(sequence_json)
+        poses = next(iter(reader.open_component_readers(PosesComponent.Reader).values()))
+        _, rig_ts = poses.get_dynamic_pose("rig", "world")
+        assert np.asarray(rig_ts, np.int64).tolist() == EGO_TS.tolist()
+        _assert_rays_hit_the_static_points(sequence_json, {"lidar_top", "lidar_front"})
+
+    def test_ego_states_that_all_share_one_time_stamp_are_an_error(self, tmp_path: Path):
+        log_dir = _make_log(tmp_path, ego_ts=np.zeros(NUM_EGO, dtype=np.int64))
+        with pytest.raises(ValueError, match="holds 1 of the log's 11 ego states"):
+            export_log_to_ncore(log_dir, tmp_path / "out", NCoreExportConfig(cameras=[], lidars=[]))
+        assert not (tmp_path / "out").exists()
+
+    @pytest.mark.parametrize(
+        "timestamp_at, first_frame, last_frame",
+        [
+            # the frame stamped with the first ego state starts before the window, so the second frame is the first
+            ("end", (EGO_STEP_US - 33_000, EGO_STEP_US), (EGO_TS[-1] - 33_000, EGO_TS[-1])),
+            ("start", (0, 33_000), (EGO_TS[-2], EGO_TS[-2] + 33_000)),
+        ],
+    )
+    def test_a_camera_frame_spans_the_readout_before_or_after_its_time_stamp(
+        self, tmp_path: Path, timestamp_at: str, first_frame: tuple, last_frame: tuple
+    ):
+        """A log stamps a frame at the start or at the end of its readout (the NCore parser: at its end)."""
+        log_dir = _make_log(tmp_path, camera=True)
+        config = NCoreExportConfig(
+            lidars=[], image_scale=1.0, rolling_shutter_us=33_000, camera_timestamp_at=timestamp_at
+        )
+        reader = _read(export_log_to_ncore(log_dir, tmp_path / "out", config))
+        frames = reader.open_component_readers(CameraSensorComponent.Reader)["ftcam_f0"].frames_timestamps_us
+        assert len(frames) == NUM_EGO - 1
+        assert tuple(int(t) for t in frames[0]) == first_frame and tuple(int(t) for t in frames[-1]) == last_frame
+
+    def test_an_unknown_instant_of_the_camera_time_stamp_is_an_error(self, tmp_path: Path):
+        log_dir = _make_log(tmp_path, camera=True)
+        config = NCoreExportConfig(lidars=[], camera_timestamp_at="middle")
+        with pytest.raises(ValueError, match="camera_timestamp_at"):
+            export_log_to_ncore(log_dir, tmp_path / "out", config)
         assert not (tmp_path / "out").exists()

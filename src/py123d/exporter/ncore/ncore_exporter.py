@@ -14,18 +14,23 @@ Conventions of the exported sequence:
   up and the trajectory starts at the origin; ``world -> world_global`` stores that pose, the link back into the
   global frame of the log.
 - **Cameras.** F-theta cameras only. Images are scaled by ``image_scale`` (area interpolation) and the intrinsics are
-  scaled with them. A frame spans ``[time stamp, time stamp + rolling_shutter_us]``: 123D stamps the start of the
-  top-to-bottom readout and has no field for its duration.
+  scaled with them. 123D holds one time stamp per frame and no field for the duration of its top-to-bottom readout, nor
+  for the instant of the readout that the stamp marks; that differs by parser (the NCore parser stamps a frame with
+  NCore's end-of-frame time). A frame spans ``[time stamp, time stamp + rolling_shutter_us]`` if
+  ``camera_timestamp_at`` is ``"start"`` and ``[time stamp - rolling_shutter_us, time stamp]`` if it is ``"end"``.
 - **Lidars.** NCore takes rays as the sensor measured them, each with its time stamp, and compensates the motion
   itself. 123D stores lidar points in the IMU frame, either as measured (each point in the frame at its own time
   stamp) or motion compensated into the frame at one time. The points of a compensated sweep are moved back to where
   the sensor measured them, with the ego poses of the log; a sweep without per-point time stamps is written with every
-  point at its compensation time. The compensation time comes from ``lidar_compensated_to``, or else from the sweep's
-  load kwargs (``target_timestamp_us``, written by parsers that compensate on load, as ZOD's). The points of a merged
-  lidar table are split per sensor by their lidar ids. Returns inside the padded ego box and beyond ``max_range_m`` are
-  dropped. A lidar whose boresight is not vertical (a solid-state unit) gets a sensor frame with x along its horizontal
-  boresight and z up; a spinning lidar keeps its own frame. No lidar intrinsics are written (model-free lidar in
-  NuRec).
+  point at its compensation time. The compensation time comes from ``lidar_compensated_to`` (the start or the end of
+  the sweep, or the time stamp of the ego state on its sync row), or else from the sweep's load kwargs
+  (``target_timestamp_us``, written by parsers that compensate on load, as ZOD's). Only a lidar table that links to the
+  source files has load kwargs: one that stores the points themselves (a binary codec, ``py123d-transcode``) has lost
+  that time and needs the option. Without either, the points are taken as measured, with a warning, as the log does
+  not say which it is. The points of a merged lidar table are split per sensor by their lidar ids. Returns inside the
+  padded ego box and beyond ``max_range_m`` are dropped. A lidar whose boresight is not vertical (a solid-state unit)
+  gets a sensor frame with x along its horizontal boresight and z up; a spinning lidar keeps its own frame. No lidar
+  intrinsics are written (model-free lidar in NuRec).
 - **Cuboids.** One observation per box and box frame, anchored in ``world`` at the time stamp of the frame, with
   ``LabelSource.AUTOLABEL``. NuRec assigns a track to a layer by an exact match of its class name against the layer's
   ``label_classes`` (``automobile``, ``heavy_truck``, ...); a name it does not know drops the track. The class name is
@@ -51,7 +56,7 @@ import pyarrow as pa
 from scipy.spatial.transform import Rotation, Slerp
 
 from py123d.api.scene.arrow.arrow_scene_api import ArrowSceneAPI
-from py123d.api.scene.arrow.modalities.sync_utils import get_modality_table
+from py123d.api.scene.arrow.modalities.sync_utils import get_modality_table, get_sync_table
 from py123d.api.scene.arrow.modalities.utils import all_columns_in_schema
 from py123d.common.io.camera.color_correction import ColorCorrection, load_color_corrections
 from py123d.common.utils.dependencies import check_dependencies
@@ -113,6 +118,10 @@ EGO_BOX_PADDING_M = np.array([0.3, 0.2, 0.6])  # half extents added to the ego b
 MIN_LIDAR_RANGE_M = 0.5
 MIN_POINTS_PER_SWEEP = 100
 MERGED_LIDAR = LidarID.LIDAR_MERGED.serialize()  # "lidar_merged"
+#: values of ``NCoreExportConfig.camera_timestamp_at`` and ``NCoreExportConfig.lidar_compensated_to``
+CAMERA_TIMESTAMP_AT = ("start", "end")
+LIDAR_COMPENSATED_TO = ("start", "end", "ego_state", "point_time")
+EGO_STATE_KEY = "ego_state_se3"
 #: columns the box reader needs; a table without one of them reads as no boxes at all
 BOX_COLUMNS = ["timestamp_us", "bounding_box_se3", "track_token", "label", "velocity_3d", "num_lidar_points"]
 
@@ -140,10 +149,19 @@ class NCoreExportConfig:
     rolling_shutter_us: int = 0
     """Readout duration of the cameras in microseconds, which 123D does not store; 0 for a global shutter."""
 
+    camera_timestamp_at: str = "start"
+    """Instant of the readout that the camera time stamps of the log mark, which 123D does not store: ``"start"`` or
+    ``"end"`` (logs of the NCore parser, which stamps a frame with NCore's end-of-frame time). It places the readout
+    of ``rolling_shutter_us`` after or before the time stamp; without a rolling shutter both are the same."""
+
     lidar_compensated_to: Optional[str] = None
-    """Time the log's lidar points are motion compensated to: ``"start"`` or ``"end"`` of the sweep. ``None`` takes
-    the time from the sweep's load kwargs (``target_timestamp_us``) if they have it, and otherwise takes every point
-    as measured at its own time stamp; a log without per-point time stamps then needs this option."""
+    """Time the log's lidar points are motion compensated to: ``"start"`` or ``"end"`` of the sweep, ``"ego_state"``
+    (the time stamp of the ego state on the sweep's sync row, for parsers that compensate into that pose, as ZOD's),
+    or ``"point_time"`` (not compensated: each point as measured at its own time stamp). ``None`` takes the time from
+    the sweep's load kwargs (``target_timestamp_us``) if the lidar table has them, which one that stores the points
+    themselves (a binary codec, ``py123d-transcode``) does not. Otherwise it takes every point as measured and warns,
+    as the log does not say whether its points are compensated; a log without per-point time stamps then needs this
+    option."""
 
     sequence_id: Optional[str] = None
     """Name of the sequence; default ``<dataset>_<log name>_s<start>_d<duration>``."""
@@ -245,6 +263,19 @@ def scaled_ftheta_parameters(metadata: FThetaCameraMetadata, scale: float) -> FT
         max_angle=float(np.polyval(pixeldist_to_angle[::-1], max_radius)),
         linear_cde=np.array([1.0, 0.0, 0.0], dtype=np.float32),
     )
+
+
+def camera_frame_interval(timestamp_us: int, rolling_shutter_us: int, timestamp_at: str) -> Tuple[int, int]:
+    """The readout interval of a camera frame, of which the log holds one time stamp.
+
+    :param timestamp_us: The time stamp of the frame in the log.
+    :param rolling_shutter_us: Duration of the readout in microseconds; 0 for a global shutter.
+    :param timestamp_at: The instant of the readout that the time stamp marks: ``"start"`` or ``"end"``.
+    :return: Start and end of the readout in microseconds.
+    """
+    if timestamp_at == "end":
+        return timestamp_us - rolling_shutter_us, timestamp_us
+    return timestamp_us, timestamp_us + rolling_shutter_us
 
 
 def nurec_class_name(label: BoxDetectionLabel, class_names: Dict[str, str]) -> str:
@@ -442,14 +473,48 @@ def _lidar_tables(log_dir: Path, lidars: List[str]) -> Dict[str, List[str]]:
     return {lidar: [lidar] for lidar in lidars}
 
 
+def _sync_ego_times_us(log_dir: Path, key: str) -> Dict[int, int]:
+    """Row of the lidar table ``key`` -> time stamp of the ego state on its sync row (of several rows, the first).
+    Sweeps that share no sync row with an ego state are not in it."""
+    sync = get_sync_table(log_dir)
+    ego = get_modality_table(log_dir, EGO_STATE_KEY)
+    if ego is None or key not in sync.column_names or EGO_STATE_KEY not in sync.column_names:
+        return {}
+    ego_ts = ego[f"{EGO_STATE_KEY}.timestamp_us"].to_numpy()
+    times: Dict[int, int] = {}
+    for lidar_row, ego_row in zip(sync[key].to_pylist(), sync[EGO_STATE_KEY].to_pylist()):
+        if lidar_row is not None and ego_row is not None:
+            times.setdefault(int(lidar_row), int(ego_ts[ego_row]))
+    return times
+
+
 def _sweep_reference_us(
-    table: pa.Table, key: str, index: int, start_us: int, end_us: int, config: NCoreExportConfig
+    table: pa.Table,
+    key: str,
+    index: int,
+    start_us: int,
+    end_us: int,
+    config: NCoreExportConfig,
+    sync_ego_us: Dict[int, int],
 ) -> Optional[int]:
-    """Time the points of a sweep are compensated to, ``None`` if they are not (see ``lidar_compensated_to``)."""
+    """Time the points of a sweep are compensated to, ``None`` if they are not (see ``lidar_compensated_to``).
+
+    :param sync_ego_us: Row of the lidar table -> time stamp of the ego state on its sync row, for ``"ego_state"``.
+    :raises ValueError: If the time is that of the sync row's ego state and the sweep has none.
+    """
+    if config.lidar_compensated_to == "point_time":
+        return None
     if config.lidar_compensated_to == "start":
         return start_us
     if config.lidar_compensated_to == "end":
         return end_us
+    if config.lidar_compensated_to == "ego_state":
+        if index not in sync_ego_us:
+            raise ValueError(
+                f"{key}: the sweep at {start_us} us shares no sync row with an ego state, so "
+                f"lidar_compensated_to='ego_state' cannot give the time its points are compensated to"
+            )
+        return sync_ego_us[index]
     if f"{key}.kwargs" in table.column_names:
         kwargs = table[f"{key}.kwargs"][index].as_py()
         target_us = None if kwargs is None else json.loads(kwargs).get("target_timestamp_us")
@@ -471,28 +536,55 @@ def _check_lidar_tables(
     tables: Dict[str, List[str]],
     interval: Tuple[int, int],
     config: NCoreExportConfig,
+    sync_ego_us: Dict[str, Dict[int, int]],
 ) -> None:
     """Fails before anything is written if the first readable sweep of a table can be neither split per sensor nor
-    placed in time."""
+    placed in time, or if a sweep in the window lacks the ego state its points are said to be compensated to."""
     for stem, lidars in tables.items():
         key = f"lidar.{stem}"
         table = get_modality_table(log_dir, key)
-        for index in _sweeps_in_window(table, key, interval):
-            start, end = (
-                int(table[f"{key}.timestamp_us"][index].as_py()),
-                int(table[f"{key}.end_timestamp_us"][index].as_py()),
-            )
+        indices = _sweeps_in_window(table, key, interval)
+        starts = table[f"{key}.timestamp_us"].to_numpy().astype(np.int64)
+        ends = table[f"{key}.end_timestamp_us"].to_numpy().astype(np.int64)
+        if config.lidar_compensated_to == "ego_state":  # raises for a sweep that shares no sync row with one
+            for index in indices:
+                _sweep_reference_us(table, key, index, int(starts[index]), int(ends[index]), config, sync_ego_us[stem])
+        for index in indices:
+            start, end = int(starts[index]), int(ends[index])
             sweep = scene.get_lidar_at_timestamp(start, stem, criteria="exact")
             if sweep is None:
                 continue
             if stem == MERGED_LIDAR and sweep.ids is None and len(sweep.lidar_metadatas) > 1:
                 raise ValueError(f"{key} has no per-point lidar ids: its points cannot be split into {lidars}")
-            if sweep.timestamps is None and _sweep_reference_us(table, key, index, start, end, config) is None:
+            reference_us = _sweep_reference_us(table, key, index, start, end, config, sync_ego_us[stem])
+            if sweep.timestamps is None and reference_us is None:
                 raise ValueError(
                     f"{key} has no per-point time stamps: set config.lidar_compensated_to to the time its points "
-                    f"are motion compensated to ('start' or 'end' of the sweep)"
+                    f"are motion compensated to ('start' or 'end' of the sweep, or 'ego_state')"
                 )
             break
+
+
+def _pose_rows(ego_ts: npt.NDArray[np.int64], config: NCoreExportConfig) -> npt.NDArray[np.intp]:
+    """Rows of the ego states that give the poses of the exported window, in time order: those in the window, of
+    several with the same time stamp the first (as :class:`PoseInterpolator` keeps it).
+
+    :raises ValueError: If fewer than two are left: NCore interpolates the trajectory between its poses.
+    """
+    rows = np.zeros(0, dtype=np.intp)
+    if len(ego_ts) > 0:
+        window_start = int(ego_ts[0] + config.start_s * 1e6)
+        window_end = int(ego_ts[-1]) if config.duration_s is None else int(window_start + config.duration_s * 1e6)
+        in_window = np.flatnonzero((ego_ts >= window_start) & (ego_ts <= window_end))
+        rows = in_window[np.unique(ego_ts[in_window], return_index=True)[1]]
+    if len(rows) < 2:  # noqa: PLR2004
+        span_s = (int(ego_ts[-1]) - int(ego_ts[0])) / 1e6 if len(ego_ts) > 0 else 0.0
+        raise ValueError(
+            f"the window start_s={config.start_s:g}, duration_s={config.duration_s} holds {len(rows)} of the log's "
+            f"{len(ego_ts)} ego states (those with the same time stamp count once), and an export needs at least "
+            f"two; the log's ego states span {span_s:g} s"
+        )
+    return rows
 
 
 def export_log_to_ncore(log_dir: Path, output_dir: Path, config: NCoreExportConfig) -> Path:
@@ -509,8 +601,14 @@ def export_log_to_ncore(log_dir: Path, output_dir: Path, config: NCoreExportConf
     lidar_metadata = {metadata.lidar_id.name.lower(): metadata for metadata in scene.get_lidar_metadatas().values()}
     cameras = _selected(config.cameras, sorted(camera_metadata), "camera")
     lidars = _selected(config.lidars, sorted(lidar_metadata), "lidar")
-    if config.lidar_compensated_to not in (None, "start", "end"):
-        raise ValueError(f"lidar_compensated_to must be 'start', 'end' or None, not {config.lidar_compensated_to!r}")
+    if config.lidar_compensated_to is not None and config.lidar_compensated_to not in LIDAR_COMPENSATED_TO:
+        raise ValueError(
+            f"lidar_compensated_to must be one of {LIDAR_COMPENSATED_TO} or None, not {config.lidar_compensated_to!r}"
+        )
+    if config.camera_timestamp_at not in CAMERA_TIMESTAMP_AT:
+        raise ValueError(
+            f"camera_timestamp_at must be one of {CAMERA_TIMESTAMP_AT}, not {config.camera_timestamp_at!r}"
+        )
     for camera in cameras:
         if not isinstance(camera_metadata[camera], FThetaCameraMetadata):
             raise NotImplementedError(f"camera {camera}: only F-theta cameras are exported")
@@ -530,19 +628,21 @@ def export_log_to_ncore(log_dir: Path, output_dir: Path, config: NCoreExportConf
     rig_in_imu = rig_to_imu(ego_metadata.rear_axle_to_imu_se3.transformation_matrix, center_to_imu, ego_metadata.height)
     imu_to_rig = np.linalg.inv(rig_in_imu)
     centre_in_rig = (imu_to_rig @ center_to_imu)[:3, 3]
-    ego = get_modality_table(log_dir, "ego_state_se3")
-    ego_ts = ego["ego_state_se3.timestamp_us"].to_numpy().astype(np.int64)
-    imu_to_global = _matrices(ego["ego_state_se3.imu_se3"].combine_chunks().values.to_numpy().reshape(-1, 7))
-    window_start = int(ego_ts[0] + config.start_s * 1e6)
-    window_end = int(ego_ts[-1]) if config.duration_s is None else int(window_start + config.duration_s * 1e6)
-    in_window = (ego_ts >= window_start) & (ego_ts <= window_end)
-    pose_ts = ego_ts[in_window]
-    rig_to_global = imu_to_global[in_window] @ rig_in_imu
+    ego = get_modality_table(log_dir, EGO_STATE_KEY)
+    ego_ts = ego[f"{EGO_STATE_KEY}.timestamp_us"].to_numpy().astype(np.int64)
+    imu_to_global = _matrices(ego[f"{EGO_STATE_KEY}.imu_se3"].combine_chunks().values.to_numpy().reshape(-1, 7))
+    pose_rows = _pose_rows(ego_ts, config)
+    pose_ts = ego_ts[pose_rows]
+    rig_to_global = imu_to_global[pose_rows] @ rig_in_imu
     t_start, t_end = int(pose_ts[0]), int(pose_ts[-1])  # the sequence spans the poses, both ends included
     world_to_global = level_world(rig_to_global[0])
     global_to_world = np.linalg.inv(world_to_global)
     lidar_tables = _lidar_tables(log_dir, lidars)
-    _check_lidar_tables(scene, log_dir, lidar_tables, (t_start, t_end), config)
+    sync_ego_us = {
+        stem: _sync_ego_times_us(log_dir, f"lidar.{stem}") if config.lidar_compensated_to == "ego_state" else {}
+        for stem in lidar_tables
+    }
+    _check_lidar_tables(scene, log_dir, lidar_tables, (t_start, t_end), config, sync_ego_us)
 
     duration = (t_end - t_start) / 1e6 if config.duration_s is None else config.duration_s
     sequence_id = config.sequence_id or f"{scene.dataset}_{log_dir.name}_s{config.start_s:g}_d{duration:g}"
@@ -620,7 +720,18 @@ def export_log_to_ncore(log_dir: Path, output_dir: Path, config: NCoreExportConf
         ego_box=(centre_in_rig, ego_size / 2 + EGO_BOX_PADDING_M),
     )
     for stem, stem_lidars in lidar_tables.items():
-        _write_lidars(writer, groups, scene, log_dir, stem, stem_lidars, lidar_geometry, (t_start, t_end), config)
+        _write_lidars(
+            writer,
+            groups,
+            scene,
+            log_dir,
+            stem,
+            stem_lidars,
+            lidar_geometry,
+            (t_start, t_end),
+            config,
+            sync_ego_us[stem],
+        )
 
     # NCore expects a (possibly empty) default cuboids component; the labels of the log go into their own component.
     default_cuboids = writer.register_component_writer(
@@ -656,16 +767,16 @@ def _write_camera(
 ) -> None:
     key = f"camera.{camera}"
     table = get_modality_table(log_dir, key)
-    starts = np.sort(table[f"{key}.timestamp_us"].to_numpy().astype(np.int64))
+    stamps = np.sort(table[f"{key}.timestamp_us"].to_numpy().astype(np.int64))
     component = writer.register_component_writer(
         CameraSensorComponent.Writer, component_instance_name=camera, group_name=groups.camera_component_groups[camera]
     )
     count, unreadable = 0, 0
-    for start in starts:
-        end = int(start) + config.rolling_shutter_us
+    for stamp in stamps:
+        start, end = camera_frame_interval(int(stamp), config.rolling_shutter_us, config.camera_timestamp_at)
         if start < interval[0] or end > interval[1]:
             continue
-        frame = scene.get_camera_at_timestamp(int(start), camera, criteria="exact", color_correction=corrections)
+        frame = scene.get_camera_at_timestamp(int(stamp), camera, criteria="exact", color_correction=corrections)
         if frame is None:  # a row without image data
             unreadable += 1
             continue
@@ -708,6 +819,7 @@ def _write_lidars(
     geometry: _LidarGeometry,
     interval: Tuple[int, int],
     config: NCoreExportConfig,
+    sync_ego_us: Dict[int, int],
 ) -> None:
     """Writes the lidars stored in the table ``lidar.<stem>``: one sensor, or several merged ones read once a sweep."""
     key = f"lidar.{stem}"
@@ -718,7 +830,7 @@ def _write_lidars(
         )
         for lidar in lidars
     }
-    counts, unreadable = dict.fromkeys(lidars, 0), 0
+    counts, unreadable, guessed = dict.fromkeys(lidars, 0), 0, False
     for index in _sweeps_in_window(table, key, interval):
         start, end = (
             int(table[f"{key}.timestamp_us"][index].as_py()),
@@ -728,9 +840,10 @@ def _write_lidars(
         if sweep is None:  # a row without point cloud
             unreadable += 1
             continue
-        reference_us = _sweep_reference_us(table, key, index, start, end, config)
+        reference_us = _sweep_reference_us(table, key, index, start, end, config, sync_ego_us)
         if sweep.timestamps is None and reference_us is None:
             raise ValueError(f"{key}: a sweep at {start} us has no per-point time stamps; see lidar_compensated_to")
+        guessed = guessed or (reference_us is None and config.lidar_compensated_to is None)
         for lidar in lidars:
             if stem != MERGED_LIDAR:
                 part = sweep
@@ -765,6 +878,13 @@ def _write_lidars(
             counts[lidar] += 1
     if unreadable:
         logger.warning(f"{key}: {unreadable} sweeps in the window have no point cloud and are left out")
+    if guessed:
+        logger.warning(
+            f"{key}: the log does not say whether its points are motion compensated; they were taken as measured, "
+            f"each at its own time stamp. If the log stores them compensated, NCore compensates them a second time: "
+            f"set config.lidar_compensated_to to the time they are compensated to ('start', 'end' or 'ego_state'), "
+            f"or to 'point_time' to state that they are as measured"
+        )
     for lidar, count in counts.items():
         logger.info(f"lidar {lidar}: {count} sweeps")
 

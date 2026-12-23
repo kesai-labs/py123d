@@ -9,12 +9,16 @@ needs the ``ncore`` extra (``pip install py123d[ncore]``).
 
    py123d-export-ncore log_dir=/data/123D/logs/physical-ai-av_val/00622e45-2222-4e42-8eea-133319c9bd38 \
        output_dir=/data/ncore config.start_s=5 config.duration_s=10 \
-       config.cameras=[ftcam_f0,ftcam_l0,ftcam_r0,ftcam_l1,ftcam_r1] config.lidars=[lidar_top]
+       config.cameras=[ftcam_f0,ftcam_l0,ftcam_r0,ftcam_l1,ftcam_r1] config.lidars=[lidar_top] \
+       config.lidar_compensated_to=point_time
 
 The sequence is written to ``<output_dir>/<sequence id>/``; ``<sequence id>.json`` in it is the dataset path NuRec
 takes. The 123D log is only read. The options and their defaults are in
 ``script/config/export_ncore/default_export_ncore.yaml``
 (:class:`~py123d.exporter.ncore.ncore_exporter.NCoreExportConfig`).
+
+The window (``start_s``, ``duration_s``) has to hold at least two ego states with different time stamps, as NCore
+interpolates the trajectory between its poses; otherwise the command stops with an error before it writes anything.
 
 What is written
 ---------------
@@ -35,18 +39,27 @@ What is written
    * - Intrinsics
      - F-theta cameras only, scaled with ``image_scale``. No lidar intrinsics (model-free lidar in NuRec).
    * - Cameras
-     - Every frame whose readout ``[time stamp, time stamp + rolling_shutter_us]`` lies in the window, as JPEG.
-       123D stamps the start of the top-to-bottom readout and has no field for its duration, so
-       ``rolling_shutter_us`` is an option (default 0, a global shutter).
+     - Every frame whose readout lies in the window, as JPEG. 123D holds one time stamp per frame and no field for
+       the duration of its top-to-bottom readout, nor for the instant of the readout that the stamp marks, so both
+       are options: ``rolling_shutter_us`` (default 0, a global shutter) and ``camera_timestamp_at``. With ``start``
+       (the default) a frame spans ``[time stamp, time stamp + rolling_shutter_us]``, with ``end``
+       ``[time stamp - rolling_shutter_us, time stamp]``. The instant differs by parser: the NCore parser stamps a
+       frame with NCore's end-of-frame time, so a log converted from NCore needs ``end``.
    * - Lidars
      - Every sweep in the window as rays (direction and distance in the sensor frame) with the time stamp of each
        point, so NCore compensates the motion. NCore needs the rays as measured: points that 123D stores motion
        compensated into the IMU frame at one time are moved back to where the sensor measured them, with the ego
        poses of the log, and a sweep without per-point time stamps is written with every point at that time. The
-       time is ``lidar_compensated_to`` (``start`` or ``end`` of the sweep), or else the ``target_timestamp_us`` of
-       the sweep's load kwargs, which parsers that compensate on load write (ZOD); without either the points are
-       taken as measured, each at its own time stamp, and a log without per-point time stamps is an error that names
-       the option. A merged lidar table (``lidar.lidar_merged.arrow``) is read once a sweep and split per sensor by
+       time is ``lidar_compensated_to``: ``start`` or ``end`` of the sweep, or ``ego_state``, the time stamp of the
+       ego state on the sweep's sync row (ZOD, whose parser compensates into that pose); ``point_time`` states that
+       the points are not compensated. Left unset, the time is the ``target_timestamp_us`` of the sweep's load
+       kwargs, which parsers that compensate on load write (ZOD). Only a lidar table that links to the source files
+       has load kwargs: one that stores the points themselves (converted with a binary lidar codec, or passed through
+       ``py123d-transcode``) has lost that time, so such a log of compensated points **needs the option**. Without
+       either the points are taken as measured, each at its own time stamp, with a warning, as the log does not say
+       whether they are compensated; NCore would compensate compensated points a second time. A log without
+       per-point time stamps is then an error that names the option. A merged lidar table
+       (``lidar.lidar_merged.arrow``) is read once a sweep and split per sensor by
        the point ids. Returns inside the padded ego box and beyond ``max_range_m`` are dropped. A lidar whose
        boresight is horizontal gets a sensor frame with x along the boresight and z up.
    * - Cuboids

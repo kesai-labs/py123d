@@ -28,7 +28,13 @@ config:
   jpeg_quality: 93
   max_range_m: 250.0        # lidar returns beyond this are dropped
   rolling_shutter_us: 0     # readout duration of the cameras in microseconds; 0: global shutter
-  lidar_compensated_to: null  # start or end: the lidar points are motion compensated to that time of the sweep; null: from the sweep's load kwargs, else as measured (needs per-point time stamps)
+  # start or end: the instant of the readout that the log's camera time stamps mark (logs of the NCore parser: end)
+  camera_timestamp_at: start
+  # time the lidar points are motion compensated to: start or end of the sweep, ego_state (the ego state on the sweep's
+  # sync row, as ZOD's) or point_time (not compensated, each point as measured). null: from the sweep's load kwargs,
+  # which a lidar table that stores the points themselves does not have, else as measured with a warning (needs
+  # per-point time stamps)
+  lidar_compensated_to: null
   sequence_id: null         # null: <dataset>_<log name>_s<start>_d<duration>
   cuboid_instance: autolabel       # cuboids component of the log's boxes (NuRec: dataset.cuboids_component_group)
   cuboid_source_version: py123d
