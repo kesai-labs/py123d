@@ -56,10 +56,12 @@ import pyarrow as pa
 from scipy.spatial.transform import Rotation, Slerp
 
 from py123d.api.scene.arrow.arrow_scene_api import ArrowSceneAPI
+from py123d.api.scene.arrow.modalities.arrow_lidar import ArrowLidarReader
 from py123d.api.scene.arrow.modalities.sync_utils import get_modality_table, get_sync_table
 from py123d.api.scene.arrow.modalities.utils import all_columns_in_schema
 from py123d.common.utils.dependencies import check_dependencies
 from py123d.datatypes.detections.box_detection_label import BoxDetectionLabel, DefaultBoxDetectionLabel
+from py123d.datatypes.modalities.base_modality import ModalityType
 from py123d.datatypes.sensors.ftheta_camera import FThetaCameraMetadata
 from py123d.datatypes.sensors.lidar import Lidar, LidarID, get_individual_lidar
 from py123d.geometry import BoundingBoxSE3Index, PoseSE3Index
@@ -517,6 +519,16 @@ def _sweep_reference_us(
     return None
 
 
+def _read_sweep(scene: ArrowSceneAPI, table: pa.Table, stem: str, index: int) -> Optional[Lidar]:
+    """The sweep on a row of the table ``lidar.<stem>``, ``None`` if the row has no point cloud.
+
+    Read by its row and not looked up by a time stamp: which of its times a scene finds a sweep by depends on the
+    log (its start, or its end where the points are in the pose at the end of the sweep)."""
+    metadata = scene.get_modality_metadata(ModalityType.LIDAR, LidarID.from_arbitrary(stem))
+    assert metadata is not None, f"lidar.{stem} has a table and no metadata"
+    return ArrowLidarReader.read_at_index(index, table, metadata, scene.dataset)
+
+
 def _sweeps_in_window(table: pa.Table, key: str, interval: Tuple[int, int]) -> List[int]:
     """Rows of a lidar table whose sweep lies in the window, in time order."""
     starts = table[f"{key}.timestamp_us"].to_numpy().astype(np.int64)
@@ -545,7 +557,7 @@ def _check_lidar_tables(
                 _sweep_reference_us(table, key, index, int(starts[index]), int(ends[index]), config, sync_ego_us[stem])
         for index in indices:
             start, end = int(starts[index]), int(ends[index])
-            sweep = scene.get_lidar_at_timestamp(start, stem, criteria="exact")
+            sweep = _read_sweep(scene, table, stem, index)
             if sweep is None:
                 continue
             if stem == MERGED_LIDAR and sweep.ids is None and len(sweep.lidar_metadatas) > 1:
@@ -828,7 +840,7 @@ def _write_lidars(
             int(table[f"{key}.timestamp_us"][index].as_py()),
             int(table[f"{key}.end_timestamp_us"][index].as_py()),
         )
-        sweep = scene.get_lidar_at_timestamp(start, stem, criteria="exact")
+        sweep = _read_sweep(scene, table, stem, index)
         if sweep is None:  # a row without point cloud
             unreadable += 1
             continue
