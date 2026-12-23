@@ -26,6 +26,7 @@ from omegaconf import OmegaConf  # noqa: E402
 from scipy.spatial.transform import Rotation  # noqa: E402
 
 import py123d.script  # noqa: E402
+from py123d.api.map.arrow.arrow_map_writer import ArrowMapWriter  # noqa: E402
 from py123d.api.scene.arrow.arrow_scene_api import ArrowSceneAPI  # noqa: E402
 from py123d.api.scene.arrow.modalities.arrow_box_detections_se3 import ArrowBoxDetectionsSE3Writer  # noqa: E402
 from py123d.api.scene.arrow.modalities.arrow_camera import ArrowCameraWriter  # noqa: E402
@@ -38,6 +39,8 @@ from py123d.datatypes.detections.box_detections import (  # noqa: E402
     BoxDetectionsSE3,
 )
 from py123d.datatypes.detections.box_detections_metadata import BoxDetectionsSE3Metadata  # noqa: E402
+from py123d.datatypes.map_objects.map_objects import TrafficLight  # noqa: E402
+from py123d.datatypes.metadata.map_metadata import MapMetadata  # noqa: E402
 from py123d.datatypes.sensors.base_camera import Camera, CameraID  # noqa: E402
 from py123d.datatypes.sensors.ftheta_camera import FThetaCameraMetadata, FThetaIntrinsics  # noqa: E402
 from py123d.datatypes.sensors.lidar import (  # noqa: E402
@@ -59,9 +62,11 @@ from py123d.exporter.ncore.ncore_exporter import (  # noqa: E402
     export_log_to_ncore,
     level_world,
     lidar_sensor_frame,
+    lights_near_drive,
     nurec_class_name,
     rig_to_imu,
     scaled_ftheta_parameters,
+    traffic_light_observations,
     uncompensate,
 )
 from py123d.geometry import BoundingBoxSE3, PoseSE3, PoseSE3Index  # noqa: E402
@@ -192,6 +197,44 @@ class TestCuboidObservation:
             "t", NuPlanBoxDetectionLabel.TRAFFIC_CONE, box, 0, np.eye(4), NCoreExportConfig()
         )
         assert observation.class_id == "traffic_cone"
+
+
+class TestTrafficLightObservations:
+    """The traffic lights of the map as boxes that stay in place over the window."""
+
+    def test_a_light_is_a_box_at_both_ends_of_the_window(self):
+        world_to_global = _pose(np.pi / 2, 0.0, 0.0, [100.0, 50.0, 2.0])  # the world's x axis points along global y
+        pose = PoseSE3(100.0, 60.0, 7.0, np.cos(np.pi / 4), 0.0, 0.0, np.sin(np.pi / 4))  # facing along global y
+        light = TrafficLight.from_pose(18, pose, length=0.3, width=0.4, height=0.8)
+        observations = traffic_light_observations(
+            [light], (1_000, 31_000), np.linalg.inv(world_to_global), NCoreExportConfig()
+        )
+        assert [(o.track_id, o.class_id, o.timestamp_us) for o in observations] == [
+            ("traffic_light_18", "traffic_light", 1_000),
+            ("traffic_light_18", "traffic_light", 31_000),
+        ]
+        for observation in observations:
+            assert observation.bbox3.centroid == pytest.approx((10.0, 0.0, 5.0))
+            assert observation.bbox3.rot == pytest.approx((0.0, 0.0, 0.0), abs=1e-9)
+            assert observation.bbox3.dim == pytest.approx((0.3, 0.4, 0.8))
+            assert observation.source == LabelSource.AUTOLABEL and observation.reference_frame_id == "world"
+
+    def test_the_class_name_of_the_lights_is_an_option_and_none_exports_no_light(self):
+        light = TrafficLight.from_pose(3, PoseSE3(0.0, 0.0, 5.0, 1.0, 0.0, 0.0, 0.0))
+        named = traffic_light_observations([light], (0, 10), np.eye(4), NCoreExportConfig(traffic_light_class="lamp"))
+        assert {o.class_id for o in named} == {"lamp"}
+        none = NCoreExportConfig(traffic_light_class=None)
+        assert traffic_light_observations([light], (0, 10), np.eye(4), none) == []
+
+    def test_a_light_far_from_every_exported_position_is_left_out(self):
+        drive_xy = np.array([[0.0, 0.0], [50.0, 0.0], [100.0, 0.0]])
+        beside, ahead, far = (
+            TrafficLight.from_pose(object_id, PoseSE3(x, y, 5.0, 1.0, 0.0, 0.0, 0.0))
+            for object_id, (x, y) in enumerate([(50.0, 30.0), (180.0, 0.0), (50.0, 400.0)])
+        )
+        kept = lights_near_drive([beside, ahead, far], drive_xy, max_distance_m=100.0)
+        assert [light.object_id for light in kept] == [0, 1]  # 30 m beside the drive, 80 m past its end
+        assert lights_near_drive([], drive_xy, max_distance_m=100.0) == []
 
 
 class TestNuRecClassName:
@@ -541,6 +584,16 @@ def _make_log(
     return log_dir
 
 
+def _write_map(tmp_path: Path, lights_xy: Dict[int, tuple], map_has_z: bool = True) -> None:
+    """The map of ``_make_log``'s log, in the log's folder: one traffic light per id, 5 m up at the given place."""
+    metadata = MapMetadata("test-dataset", "boston", map_has_z, True, split="test-dataset_train", log_name="log_001")
+    writer = ArrowMapWriter(force_map_conversion=True, maps_root=tmp_path / "maps", logs_root=tmp_path / "logs")
+    assert writer.reset(metadata)
+    for object_id, (x, y) in lights_xy.items():
+        writer.write_map_object(TrafficLight.from_pose(object_id, PoseSE3(x, y, 5.0, 1.0, 0.0, 0.0, 0.0)))
+    writer.close()
+
+
 def _read(sequence_json: Path) -> SequenceComponentGroupsReader:
     return SequenceComponentGroupsReader([sequence_json])
 
@@ -680,6 +733,43 @@ class TestExportLogToNCore:
         observations = list(reader.open_component_readers(CuboidsComponent.Reader)["autolabel"].get_observations())
         assert {o.class_id for o in observations} == {"automobile"}
         assert len(observations) == NUM_EGO - 1  # the window is half open at its end
+
+    def test_the_traffic_lights_near_the_drive_are_tracks_beside_the_boxes(self, tmp_path: Path):
+        log_dir = _make_log(tmp_path)
+        _write_map(tmp_path, {7: (110.0, 70.0), 8: (110.0, 900.0)})  # 20 m and 850 m beside the drive
+        reader = _read(export_log_to_ncore(log_dir, tmp_path / "out", NCoreExportConfig(cameras=[], lidars=[])))
+        observations = list(reader.open_component_readers(CuboidsComponent.Reader)["autolabel"].get_observations())
+        lights = [o for o in observations if o.class_id == "traffic_light"]
+        assert [(o.track_id, o.timestamp_us) for o in lights] == [
+            ("traffic_light_7", int(EGO_TS[0])),
+            ("traffic_light_7", int(EGO_TS[-1])),
+        ]
+        assert {o.class_id for o in observations} == {"automobile", "traffic_light"}
+
+    def test_a_log_with_traffic_lights_and_no_boxes_has_the_lights(self, tmp_path: Path):
+        log_dir = _make_log(tmp_path)
+        (log_dir / "box_detections_se3.arrow").unlink()
+        _write_map(tmp_path, {7: (110.0, 70.0)})
+        reader = _read(export_log_to_ncore(log_dir, tmp_path / "out", NCoreExportConfig(cameras=[], lidars=[])))
+        observations = list(reader.open_component_readers(CuboidsComponent.Reader)["autolabel"].get_observations())
+        assert {o.track_id for o in observations} == {"traffic_light_7"}
+
+    def test_no_traffic_light_is_exported_with_the_class_set_to_none(self, tmp_path: Path):
+        log_dir = _make_log(tmp_path)
+        _write_map(tmp_path, {7: (110.0, 70.0)})
+        config = NCoreExportConfig(cameras=[], lidars=[], traffic_light_class=None)
+        reader = _read(export_log_to_ncore(log_dir, tmp_path / "out", config))
+        observations = list(reader.open_component_readers(CuboidsComponent.Reader)["autolabel"].get_observations())
+        assert {o.class_id for o in observations} == {"automobile"}
+
+    def test_a_map_without_elevation_has_no_height_for_its_lights(self, tmp_path: Path, caplog):
+        log_dir = _make_log(tmp_path)
+        _write_map(tmp_path, {7: (110.0, 70.0)}, map_has_z=False)
+        with caplog.at_level(logging.WARNING):
+            reader = _read(export_log_to_ncore(log_dir, tmp_path / "out", NCoreExportConfig(cameras=[], lidars=[])))
+        observations = list(reader.open_component_readers(CuboidsComponent.Reader)["autolabel"].get_observations())
+        assert {o.class_id for o in observations} == {"automobile"}
+        assert "no elevation" in caplog.text
 
     def test_boxes_the_scene_cannot_read_are_an_error(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         log_dir = _make_log(tmp_path)

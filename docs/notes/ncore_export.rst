@@ -77,6 +77,20 @@ What is written
        Two-wheelers whose boxes span at least ``parked_two_wheeler_min_s`` and that never move more than
        ``parked_two_wheeler_m`` in the window are left out, as NuRec treats every two-wheeler as moving; one seen for
        less is exported.
+       If the map of the log has traffic lights, the housing of each light within ``max_range_m`` of the drive is a
+       box too, whether the log has ``box_detections_se3`` or not: of class ``traffic_light_class`` and track
+       ``traffic_light_<object id>``, at the first and the last time stamp of the sequence, so that its track stays
+       in place. ``config.traffic_light_class=null`` exports no light. The lights of a map without elevation
+       (``map_has_z`` false) are left out with a warning, as their height is not a height in the global frame. The
+       default class is also the class of a box that a dataset labels as a traffic light, so both reach the same
+       NuRec layer.
+
+       What NuRec needs to use these boxes: a layer whose ``tracks.label_classes`` lists the class and that keeps
+       the poses of tracks that do not move (``keep_all_track_poses: true``, as in NuRec's traffic-light layer); a
+       layer for moving objects does not take them. A track needs both of its observations: training on a part of
+       the sequence (``seek_offset_sec``, ``duration_sec``) loses the one outside that part and with it the light,
+       so export the part instead; and NuRec discards an observation closer to the rig than its minimum distance
+       (3 m by default), so a light that the car stands under at the first or the last time stamp is lost as well.
 
 Label logs
 ----------
