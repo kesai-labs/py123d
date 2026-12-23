@@ -57,3 +57,4 @@ config:
     traffic_officer: pedestrian
   parked_two_wheeler_m: 1.0        # two-wheelers that never move farther than this are left out; null: keep them
   parked_two_wheeler_min_s: 1.0    # ... if their boxes span at least this many seconds; one seen for less is kept
+  traffic_light_class: traffic_light  # class of the boxes the map's traffic lights are exported as; null: no light
