@@ -39,6 +39,8 @@ Conventions of the exported sequence:
   their lower-case name.
   Two-wheelers seen for at least ``parked_two_wheeler_min_s`` that never move more than ``parked_two_wheeler_m`` in
   the window are left out: NuRec treats every two-wheeler as moving, a parked one belongs to the background.
+  The traffic lights of the log's map are boxes too: the housing of each light, of class ``traffic_light_class``, at
+  the first and the last time stamp of the sequence.
 """
 
 from __future__ import annotations
@@ -47,7 +49,7 @@ import json
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Tuple
 
 import cv2
 import numpy as np
@@ -61,6 +63,8 @@ from py123d.api.scene.arrow.modalities.utils import all_columns_in_schema
 from py123d.common.io.camera.color_correction import ColorCorrection, load_color_corrections
 from py123d.common.utils.dependencies import check_dependencies
 from py123d.datatypes.detections.box_detection_label import BoxDetectionLabel, DefaultBoxDetectionLabel
+from py123d.datatypes.map_objects.map_layer_types import MapLayer
+from py123d.datatypes.map_objects.map_objects import TrafficLight
 from py123d.datatypes.sensors.base_camera import CameraID
 from py123d.datatypes.sensors.ftheta_camera import FThetaCameraMetadata
 from py123d.datatypes.sensors.lidar import Lidar, LidarID, get_individual_lidar
@@ -182,6 +186,10 @@ class NCoreExportConfig:
     parked_two_wheeler_min_s: float = 1.0
     """A two-wheeler is only taken for parked if its boxes in the window span at least this many seconds; one seen
     for less is exported, as it may be moving slowly."""
+
+    traffic_light_class: Optional[str] = "traffic_light"
+    """Class name of the boxes the traffic lights of the log's map are exported as, one track per light that stays in
+    place over the window; ``None`` exports no light."""
 
     color_correction: Optional[Path] = None
     """Optional JSON of color corrections per camera (see ``load_color_corrections``), applied when the images are
@@ -313,13 +321,66 @@ def cuboid_observation(
     :param config: The export configuration (class names and source version).
     :return: The observation, with the yaw of the box in ``world``.
     """
+    class_id = nurec_class_name(label, config.cuboid_class_names)
+    return _observation(track_token, class_id, box_global, timestamp_us, global_to_world, config)
+
+
+def traffic_light_observations(
+    traffic_lights: Iterable[TrafficLight],
+    window_us: Tuple[int, int],
+    global_to_world: npt.NDArray[np.float64],
+    config: NCoreExportConfig,
+) -> List[CuboidTrackObservation]:
+    """The traffic lights of a map as NCore cuboid observations: the housing of each light as a box at both ends of
+    the window, so that its track ``traffic_light_<object id>`` spans the sequence without moving.
+
+    :param traffic_lights: The traffic lights, with their housing boxes in the global frame.
+    :param window_us: First and last time stamp of the sequence.
+    :param global_to_world: ``global -> world`` as a 4x4 matrix.
+    :param config: The export configuration (``traffic_light_class`` and source version).
+    :return: Two observations per light, none if ``traffic_light_class`` is ``None``.
+    """
+    if config.traffic_light_class is None:
+        return []
+    return [
+        _observation(
+            f"traffic_light_{light.object_id}",
+            config.traffic_light_class,
+            np.asarray(light.bounding_box_se3.array, dtype=np.float64),
+            int(timestamp_us),
+            global_to_world,
+            config,
+        )
+        for light in traffic_lights
+        for timestamp_us in window_us
+    ]
+
+
+def _observation(
+    track_token: str,
+    class_id: str,
+    box_global: npt.NDArray[np.float64],
+    timestamp_us: int,
+    global_to_world: npt.NDArray[np.float64],
+    config: NCoreExportConfig,
+) -> CuboidTrackObservation:
+    """A box in the global frame as an NCore cuboid observation, anchored in ``world`` at its time stamp.
+
+    :param track_token: Track of the box.
+    :param class_id: Class name of the box.
+    :param box_global: The box in the global frame, indexed by :class:`~py123d.geometry.BoundingBoxSE3Index`.
+    :param timestamp_us: Time stamp of the box.
+    :param global_to_world: ``global -> world`` as a 4x4 matrix.
+    :param config: The export configuration (source version).
+    :return: The observation, with the yaw of the box in ``world``.
+    """
     centre = global_to_world[:3, :3] @ box_global[BoundingBoxSE3Index.XYZ] + global_to_world[:3, 3]
     box_rotation = get_rotation_matrix_from_quaternion_array(box_global[BoundingBoxSE3Index.QUATERNION])
     rotation = global_to_world[:3, :3] @ box_rotation
     yaw = float(np.arctan2(rotation[1, 0], rotation[0, 0]))
     return CuboidTrackObservation(
         track_id=track_token,
-        class_id=nurec_class_name(label, config.cuboid_class_names),
+        class_id=class_id,
         timestamp_us=timestamp_us,
         reference_frame_id="world",
         reference_frame_timestamp_us=timestamp_us,
@@ -740,8 +801,17 @@ def export_log_to_ncore(log_dir: Path, output_dir: Path, config: NCoreExportConf
         group_name=groups.cuboid_track_observations_component_group,
     )
     default_cuboids.store_observations([])
-    if has_boxes:
-        observations = _cuboid_observations(scene, log_dir, (t_start, t_end), global_to_world, config)
+    map_api = scene.get_map_api()
+    has_lights = map_api is not None and MapLayer.TRAFFIC_LIGHT in map_api.get_available_map_layers()
+    lights = list(map_api.get_all_map_objects_in_layer(MapLayer.TRAFFIC_LIGHT)) if has_lights else []
+    light_observations = traffic_light_observations(lights, (t_start, t_end), global_to_world, config)
+    if light_observations:
+        logger.info(f"cuboids: {len(lights)} traffic lights of the map as boxes of class {config.traffic_light_class}")
+    if has_boxes or light_observations:
+        observations = (
+            _cuboid_observations(scene, log_dir, (t_start, t_end), global_to_world, config) if has_boxes else []
+        )
+        observations += light_observations
         cuboids = writer.register_component_writer(
             CuboidsComponent.Writer, component_instance_name=config.cuboid_instance, group_name=config.cuboid_instance
         )
