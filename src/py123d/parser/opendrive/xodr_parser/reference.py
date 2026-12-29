@@ -122,10 +122,11 @@ class XODRReferenceLine:
         lane_offsets: List[XODRLaneOffset],
         elevations: List[XODRElevation],
     ) -> XODRReferenceLine:
+        # NOTE: laneOffset and elevation are optional per the OpenDRIVE spec, and are zero when omitted.
         args = {}
         args["reference_line"] = plan_view
-        args["width_polynomials"] = lane_offsets
-        args["elevations"] = elevations
+        args["width_polynomials"] = lane_offsets or [XODRLaneOffset(s=0.0, a=0.0, b=0.0, c=0.0, d=0.0)]
+        args["elevations"] = elevations or [XODRElevation(s=0.0, a=0.0, b=0.0, c=0.0, d=0.0)]
         args["s_offset"] = 0.0
         return XODRReferenceLine(**args)
 
