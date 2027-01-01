@@ -158,6 +158,8 @@ class XODRSpeed:
     def parse(cls, speed_element: Optional[Element]) -> XODRSpeed:
         args = {}
         if speed_element is not None:
-            args["max"] = float(speed_element.get("max"))
-            args["unit"] = speed_element.get("unit")
+            # Per the ASAM spec, `max` is a number or "no limit" / "undefined", and `unit` defaults to m/s.
+            max_speed = speed_element.get("max")
+            args["max"] = float(max_speed) if max_speed not in ("no limit", "undefined") else None
+            args["unit"] = speed_element.get("unit", "m/s")
         return XODRSpeed(**args)

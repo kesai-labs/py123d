@@ -282,8 +282,8 @@ def _get_speed_limit_mps(s: float, road_types: List[XODRRoadType]) -> Optional[f
     if len(road_types) > 0:
         for road_type_idx, road_type in enumerate(road_types):
             if s >= road_type.s and s < s_road_types[road_type_idx + 1]:
-                if road_type.speed is not None:
-                    if road_type.speed.unit == "mps":
+                if road_type.speed is not None and road_type.speed.max is not None:
+                    if road_type.speed.unit in ("m/s", "mps"):
                         speed_limit_mps = road_type.speed.max
                     elif road_type.speed.unit == "km/h":
                         speed_limit_mps = kmph_to_mps(road_type.speed.max)
